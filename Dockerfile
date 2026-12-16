@@ -9,11 +9,10 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements-web.txt pyproject.toml README.md ./
-RUN pip install --no-cache-dir -r requirements-web.txt
+COPY requirements.txt pyproject.toml README.md ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-COPY src/core ./src/core
-COPY src/web ./src/web
+COPY src ./src
 
 RUN mkdir -p /data /import
 
@@ -22,9 +21,9 @@ ENV PYTHONUNBUFFERED=1 \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     TZ=Asia/Shanghai \
-    DEDUP_HOST=0.0.0.0 \
-    DEDUP_PORT=8080 \
-    DEDUP_DATA_DIR=/data
+    DATA_HUB_HOST=0.0.0.0 \
+    DATA_HUB_PORT=8080 \
+    DATA_HUB_DATA_DIR=/data
 
 VOLUME ["/data"]
 EXPOSE 8080

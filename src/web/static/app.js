@@ -190,7 +190,7 @@
       App.state.duplicates.viewMode = cfg.duplicates_view_mode;
     }
 
-    $("#appVersionBadge").textContent = `v${data.version || "2.6.0"}`;
+    $("#appVersionBadge").textContent = `v${data.version || "1.0.0"}`;
     $("#dbActiveName").textContent = data.active_db?.name || "默认总库";
     const total = data.stats?.total_records || 0;
     const dupGroups = data.stats?.duplicate_groups || 0;

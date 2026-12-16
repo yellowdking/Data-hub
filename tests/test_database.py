@@ -13,12 +13,7 @@ from src.core.config import (
     DEFAULT_COMPANION_EXTENSIONS,
     AppConfig,
     ConfigManager,
-    TableLayoutState,
-    WindowGeometry,
     get_app_base_dir,
-    get_resource_path,
-    get_user_data_dir,
-    is_frozen,
     normalize_extension,
 )
 from src.core.database import SCHEMA_VERSION, DatabaseError, DatabaseRepository
@@ -78,15 +73,13 @@ class TestConfigManager:
         assert Path(mgr.config.custom_rules_path).name == "custom_rules.json"
 
         mgr.config.theme = "dark"
-        mgr.update_window_geometry(width=1440, height=900, x=100, y=50, maximized=True)
+        mgr.config.table_density = "compact"
         mgr.set_companion_extensions(["JPG", ".nfo", "jpg", "  .SRT "])
         mgr.save()
 
         reloaded = ConfigManager(data_dir=tmp_path)
         assert reloaded.config.theme == "dark"
-        assert reloaded.config.window_geometry.width == 1440
-        assert reloaded.config.window_geometry.height == 900
-        assert reloaded.config.window_geometry.maximized is True
+        assert reloaded.config.table_density == "compact"
         assert reloaded.config.companion_extensions == [".jpg", ".nfo", ".srt"]
 
     def test_recent_dbs_and_existing_filter(self, tmp_path: Path) -> None:
@@ -128,26 +121,9 @@ class TestConfigManager:
         assert mgr.config.companion_extensions == DEFAULT_COMPANION_EXTENSIONS
         assert (tmp_path / "config.corrupt.json").exists()
 
-    def test_frozen_path_resolution(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        fake_exe = tmp_path / "dist" / "data_dedup.exe"
-        fake_exe.parent.mkdir(parents=True)
-        fake_exe.write_bytes(b"")
-        fake_meipass = tmp_path / "meipass"
-        (fake_meipass / "src" / "resources").mkdir(parents=True)
-        icon = fake_meipass / "src" / "resources" / "app.ico"
-        icon.write_bytes(b"ICO")
-
-        monkeypatch.setattr(sys, "frozen", True, raising=False)
-        monkeypatch.setattr(sys, "executable", str(fake_exe))
-        monkeypatch.setattr(sys, "_MEIPASS", str(fake_meipass), raising=False)
-
-        assert is_frozen() is True
-        assert get_app_base_dir() == fake_exe.parent.resolve()
-        assert get_resource_path("src/resources/app.ico") == icon
-
-        # Portable mode flag puts user_data right next to executable.
-        (fake_exe.parent / "portable.flag").write_text("1", encoding="utf-8")
-        assert get_user_data_dir() == fake_exe.parent.resolve() / "user_data"
+    def test_base_dir_resolution(self, tmp_path: Path) -> None:
+        base_dir = get_app_base_dir()
+        assert (base_dir / "pyproject.toml").is_file()
 
     def test_normalize_extension_and_disabled_companion_set(self, tmp_path: Path) -> None:
         assert normalize_extension(" NFO ") == ".nfo"
@@ -170,14 +146,6 @@ class TestConfigManager:
                     "max_recent_dbs": "not-a-number",
                     "backup_keep_count": True,
                     "default_dedup_strategy": "unknown_strategy",
-                    "window_geometry": {
-                        "width": "broken",
-                        "height": 920,
-                        "x": True,
-                        "y": False,
-                        "maximized": "true",
-                        "qt_geometry_b64": "QUJD",
-                    },
                 }
             ),
             encoding="utf-8",
@@ -189,22 +157,14 @@ class TestConfigManager:
         assert mgr.config.max_recent_dbs == 10
         assert mgr.config.backup_keep_count == 5
         assert mgr.config.default_dedup_strategy == "keep_highest_tag_score"
-        assert mgr.config.window_geometry.width == 1280
-        assert mgr.config.window_geometry.height == 920
-        assert mgr.config.window_geometry.x is None
-        assert mgr.config.window_geometry.y is None
-        assert mgr.config.window_geometry.maximized is True
-        assert mgr.config.window_geometry.qt_geometry_b64 == "QUJD"
 
         # Invalid theme falls back cleanly
-        cfg_invalid = AppConfig.from_dict({"theme": "neon", "window_geometry": "bad"})
+        cfg_invalid = AppConfig.from_dict({"theme": "neon"})
         assert cfg_invalid.theme == "light"
-        assert isinstance(cfg_invalid.window_geometry, WindowGeometry)
 
-    def test_portable_mode_relative_paths_and_explicit_config_path(
+    def test_explicit_config_path_avoids_user_data_dir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Passing explicit config_path without data_dir must NOT call get_user_data_dir()
         called = False
 
         def _fail_user_dir(*args, **kwargs):
@@ -218,53 +178,19 @@ class TestConfigManager:
         assert called is False
         assert mgr_iso.data_dir == explicit_cfg.parent.resolve()
 
-        # Portable mode: stores relative paths for files inside data_dir
-        drive_e = tmp_path / "drive_e" / "app"
-        data_e = drive_e / "user_data"
-        data_e.mkdir(parents=True)
-        (drive_e / "portable.flag").write_text("1", encoding="utf-8")
-
-        mgr = ConfigManager(data_dir=data_e)
-        ext_db = tmp_path / "external_shared.db"
-        mgr.add_recent_db(ext_db, set_current=False)
-        mgr.add_recent_db(data_e / "databases" / "default.db", set_current=True)
-        mgr.save()
-
-        raw_saved = json.loads((data_e / "config.json").read_text(encoding="utf-8"))
-        assert raw_saved["current_db_path"] == "databases/default.db"
-        assert raw_saved["custom_rules_path"] == "custom_rules.json"
-        assert raw_saved["recent_db_paths"][0] == "databases/default.db"
-        assert Path(raw_saved["recent_db_paths"][1]) == ext_db.resolve()
-
-        # Simulate moving portable folder to a new drive/location
-        drive_f = tmp_path / "drive_f" / "app"
-        data_f = drive_f / "user_data"
-        data_f.mkdir(parents=True)
-        (drive_f / "portable.flag").write_text("1", encoding="utf-8")
-        (data_f / "config.json").write_text(
-            (data_e / "config.json").read_text(encoding="utf-8"),
-            encoding="utf-8",
-        )
-        moved = ConfigManager(data_dir=data_f)
-        assert Path(moved.config.current_db_path) == (data_f / "databases" / "default.db").resolve()
-        assert Path(moved.config.custom_rules_path) == (data_f / "custom_rules.json").resolve()
-
-    def test_reset_to_defaults_non_frozen_paths_and_single_source_extensions(
+    def test_reset_to_defaults_and_single_source_extensions(
         self, tmp_path: Path
     ) -> None:
         assert set(DEFAULT_COMPANION_EXTENSIONS) == set(IO_COMPANION_EXTS)
-        assert get_resource_path("pyproject.toml") == get_app_base_dir() / "pyproject.toml"
 
         mgr = ConfigManager(data_dir=tmp_path)
         mgr.config.theme = "dark"
-        mgr.update_window_geometry(qt_geometry_b64="BASE64DATA")
         mgr.save()
         reloaded = ConfigManager(data_dir=tmp_path)
-        assert reloaded.config.window_geometry.qt_geometry_b64 == "BASE64DATA"
+        assert reloaded.config.theme == "dark"
 
         reloaded.reset_to_defaults()
         assert reloaded.config.theme == "light"
-        assert reloaded.config.window_geometry.qt_geometry_b64 == ""
         assert Path(reloaded.config.current_db_path).parent == (tmp_path / "databases").resolve()
 
     def test_non_finite_json_and_appearance_config(self, tmp_path: Path) -> None:
@@ -273,31 +199,12 @@ class TestConfigManager:
             """
             {
               "theme": "dark",
-              "ui_preset": "fluent",
               "table_density": "compact",
               "max_recent_dbs": Infinity,
               "backup_keep_count": -Infinity,
               "auto_backup": NaN,
               "ignore_companion_files": Infinity,
-              "show_advanced_fields": -Infinity,
-              "window_geometry": {
-                "width": Infinity,
-                "height": NaN,
-                "x": Infinity,
-                "y": -Infinity,
-                "maximized": NaN
-              },
-              "table_layouts": {
-                "lib": {
-                  "column_widths": {
-                    "code": Infinity,
-                    "name": -Infinity,
-                    "source": NaN,
-                    "note": 320
-                  },
-                  "sort_desc": NaN
-                }
-              }
+              "show_advanced_fields": -Infinity
             }
             """,
             encoding="utf-8",
@@ -305,37 +212,19 @@ class TestConfigManager:
 
         mgr = ConfigManager(config_path=cfg_file, data_dir=tmp_path)
         assert not (tmp_path / "config.corrupt.json").exists()
-        assert mgr.config.ui_preset == "fluent"
         assert mgr.config.table_density == "compact"
         assert mgr.config.max_recent_dbs == 10
         assert mgr.config.backup_keep_count == 5
         assert mgr.config.auto_backup is True
         assert mgr.config.ignore_companion_files is True
         assert mgr.config.show_advanced_fields is False
-        assert mgr.config.window_geometry.width == 1280
-        assert mgr.config.window_geometry.height == 800
-        assert mgr.config.window_geometry.x is None
-        assert mgr.config.window_geometry.y is None
-        assert mgr.config.window_geometry.maximized is False
-        assert mgr.config.table_layouts["lib"].column_widths == {"note": 320}
-        assert mgr.config.table_layouts["lib"].sort_desc is False
 
-        # Save and reload persists valid appearance settings
         mgr.save()
         reloaded = ConfigManager(config_path=cfg_file, data_dir=tmp_path)
-        assert reloaded.config.ui_preset == "fluent"
         assert reloaded.config.table_density == "compact"
 
-        # Invalid ui_preset / table_density fall back to defaults
-        bad_cfg = AppConfig.from_dict({"ui_preset": "neon", "table_density": "ultra"})
-        assert bad_cfg.ui_preset == "linear"
+        bad_cfg = AppConfig.from_dict({"table_density": "ultra"})
         assert bad_cfg.table_density == "comfortable"
-
-        # Direct TableLayoutState non-finite float guard
-        tls = TableLayoutState.from_dict(
-            {"column_widths": {"a": float("inf"), "b": float("-inf"), "c": float("nan"), "d": 180}}
-        )
-        assert tls.column_widths == {"d": 180}
 
 
 # ----------------------------------------------------------------------
@@ -846,7 +735,7 @@ class TestDatabaseRepository:
             assert full_counts["UNQ-002"] == 1
             assert len(full_counts) == 852
 
-    def test_fts5_operational_error_fallback_and_app_context(
+    def test_fts5_operational_error_fallback(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
@@ -858,41 +747,3 @@ class TestDatabaseRepository:
             repo.add_record(_make_record("FBK-001", file_name="FBK_001_fallback.mp4"))
             assert repo.count_records(search="FBK_001") == 1
             assert repo.count_records(search="fallback") == 1
-
-        try:
-            import PySide6  # noqa: F401
-        except ImportError:
-            return
-
-        # Verify AppContext lifecycle signals & undo_batch
-        from src.ui.app_context import AppContext
-
-        ctx = AppContext(config_manager=ConfigManager(data_dir=tmp_path / "ctx_data"))
-        events: list[str] = []
-        ctx.db_about_to_switch.connect(lambda: events.append("about"))
-        ctx.db_switched.connect(lambda p: events.append(f"switched:{Path(p).name}"))
-        ctx.appearance_changed.connect(lambda: events.append("appearance"))
-        ctx.data_changed.connect(lambda: events.append("data"))
-
-        try:
-            ctx.set_ui_preset("fluent")
-            ctx.set_table_density("compact")
-            ctx.set_theme("dark")
-            assert events.count("appearance") == 3
-            assert ctx.config.ui_preset == "fluent"
-            assert ctx.config.table_density == "compact"
-
-            _, batch = ctx.db.add_records(
-                [_make_record("UNDO-001"), _make_record("UNDO-002")],
-                batch=ImportBatch(source_name="undo.txt", total_count=2),
-            )
-            assert batch is not None and batch.id is not None
-            assert ctx.undo_batch(batch.id) == 2
-            assert ctx.db.count_records() == 0
-            assert "data" in events
-
-            db2 = tmp_path / "ctx_data" / "lib2.db"
-            ctx.create_database(db2)
-            assert events[-3:] == ["about", "switched:lib2.db", "data"]
-        finally:
-            ctx.close()

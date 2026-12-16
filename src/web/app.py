@@ -1,4 +1,4 @@
-"""FastAPI application, optional password auth, and REST endpoints for 数据查重程序."""
+"""FastAPI application, optional password auth, and REST endpoints for Data Hub."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from src.core.exporter import ExportError
 from src.web.state import WebAppService, safe_filename
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-_SESSION_COOKIE = "dedup_session"
+_SESSION_COOKIE = "data_hub_session"
 _AUTH_TOKEN_TTL_OK = "ok"
 
 
@@ -205,7 +205,7 @@ def create_app(
         finally:
             service.close()
 
-    app = FastAPI(title="数据查重程序", version=service.version, lifespan=lifespan)
+    app = FastAPI(title="Data Hub", version=service.version, lifespan=lifespan)
     app.state.service = service
 
     @app.middleware("http")

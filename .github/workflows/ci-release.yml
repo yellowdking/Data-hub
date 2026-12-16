@@ -1,4 +1,4 @@
-name: CI, Docker & Release
+name: CI & Docker Release
 
 on:
   push:
@@ -16,9 +16,12 @@ permissions:
   contents: read
 
 jobs:
-  test-linux:
-    name: Test Core & Web API (Linux)
+  test:
+    name: Run Core & Web API Tests
     runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.release_check.outputs.should_release }}
+      release_tag: ${{ steps.release_check.outputs.release_tag }}
     env:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
@@ -26,35 +29,62 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
-          cache-dependency-path: requirements-web.txt
+          cache-dependency-path: requirements.txt
 
-      - name: Install Web & test dependencies
+      - name: Verify tag matches pyproject.toml version (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${{ github.ref_name }}"
+          VER="$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"
+          if [ "v${VER}" != "${TAG}" ]; then
+            echo "::error::Tag '${TAG}' does not match pyproject.toml version 'v${VER}'."
+            exit 1
+          fi
+
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-web.txt
+          pip install -r requirements.txt
           pip install "pytest>=8.0.0" "httpx>=0.27.0"
 
-      - name: Run Core & Web API tests
+      - name: Run pytest
+        run: pytest -v
+
+      - name: Check version tag for automatic release
+        id: release_check
         run: |
-          pytest -v \
-            tests/test_database.py \
-            tests/test_dedup.py \
-            tests/test_doc_reader.py \
-            tests/test_exporters.py \
-            tests/test_parser.py \
-            tests/test_scanner.py \
-            tests/test_table_engine.py \
-            tests/test_web_api.py
+          REF="${{ github.ref }}"
+          REF_NAME="${{ github.ref_name }}"
+          if [[ "${REF}" == refs/tags/v* ]]; then
+            echo "should_release=true" >> "${GITHUB_OUTPUT}"
+            echo "release_tag=${REF_NAME}" >> "${GITHUB_OUTPUT}"
+          elif [ "${REF}" = "refs/heads/main" ]; then
+            VER="$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"
+            TAG="v${VER}"
+            git fetch --tags --quiet
+            if [ -z "$(git tag -l "${TAG}")" ]; then
+              echo "should_release=true" >> "${GITHUB_OUTPUT}"
+              echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+            else
+              echo "should_release=false" >> "${GITHUB_OUTPUT}"
+              echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+            fi
+          else
+            echo "should_release=false" >> "${GITHUB_OUTPUT}"
+            echo "release_tag=" >> "${GITHUB_OUTPUT}"
+          fi
 
   docker-publish:
     name: Build & Push Multi-Arch Docker Image
-    needs: [test-linux]
+    needs: [test]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
@@ -91,10 +121,10 @@ jobs:
           DH_USER_LOWER="$(printf '%s' "${DH_USER}" | tr '[:upper:]' '[:lower:]')"
           {
             echo "tags<<EOF"
-            echo "${DH_USER_LOWER}/data-dedup-tool:latest"
-            echo "${DH_USER_LOWER}/data-dedup-tool:v${SEMVER}"
-            echo "${DH_USER_LOWER}/data-dedup-tool:${SEMVER}"
-            echo "${DH_USER_LOWER}/data-dedup-tool:${MAJOR_MINOR}"
+            echo "${DH_USER_LOWER}/data-hub:latest"
+            echo "${DH_USER_LOWER}/data-hub:v${SEMVER}"
+            echo "${DH_USER_LOWER}/data-hub:${SEMVER}"
+            echo "${DH_USER_LOWER}/data-hub:${MAJOR_MINOR}"
             echo "EOF"
           } >> "${GITHUB_OUTPUT}"
 
@@ -114,186 +144,87 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  test-and-build:
-    name: Test, Build & Smoke-Test Windows EXE
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    outputs:
-      should_release: ${{ steps.release_check.outputs.should_release }}
-      release_tag: ${{ steps.release_check.outputs.release_tag }}
-    env:
-      PYTHONUTF8: "1"
-      PYTHONIOENCODING: "utf-8"
-      QT_QPA_PLATFORM: "offscreen"
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Verify tag matches pyproject.toml version (on tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+      - name: Clean up legacy Docker Hub repository (data-dedup-tool)
         run: |
-          $tag = "${{ github.ref_name }}"
-          $ver = (python -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])").Trim()
-          if ("v$ver" -ne $tag) {
-            Write-Error "Tag '$tag' does not match pyproject.toml version 'v$ver'."
-            exit 1
-          }
-          Write-Host "Verified tag $tag matches pyproject.toml version $ver."
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.parse
+          import urllib.request
 
-      - name: Install runtime and build/test dependencies
-        shell: pwsh
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r requirements-web.txt
-          pip install "pytest>=8.0.0" "httpx>=0.27.0" "pyinstaller>=6.10.0" "Pillow>=10.0.0"
+          user = (os.environ.get("DH_USER") or "").strip().lower()
+          token = (os.environ.get("DH_TOKEN") or "").strip()
+          if not user or not token:
+              raise SystemExit(0)
 
-      - name: Generate application icon
-        shell: pwsh
-        run: |
-          if (Test-Path "src\ui\icon_gen.py") {
-            python -m src.ui.icon_gen
-          }
+          def post_json(url: str, payload: dict) -> dict | None:
+              req = urllib.request.Request(
+                  url,
+                  data=json.dumps(payload).encode("utf-8"),
+                  method="POST",
+                  headers={"Content-Type": "application/json", "Accept": "application/json"},
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      return json.loads(resp.read().decode("utf-8") or "{}")
+              except urllib.error.HTTPError:
+                  return None
 
-      - name: Run full unit, Web API and headless UI tests
-        shell: pwsh
-        run: |
-          pytest -v
+          auth_scheme, jwt = "", ""
+          res = post_json("https://hub.docker.com/v2/auth/token", {"identifier": user, "secret": token})
+          if res and res.get("access_token"):
+              jwt, auth_scheme = res["access_token"], "Bearer"
+          else:
+              res2 = post_json("https://hub.docker.com/v2/users/login", {"username": user, "password": token})
+              if res2 and res2.get("token"):
+                  jwt, auth_scheme = res2["token"], "JWT"
 
-      - name: Build single-file Windows executable
-        shell: pwsh
-        run: |
-          python scripts/build_exe.py --skip-smoke-test
+          if not jwt:
+              print("Skipped legacy cleanup: could not obtain Docker Hub API token.")
+              raise SystemExit(0)
 
-      - name: Frozen EXE smoke test (offscreen)
-        shell: pwsh
-        run: |
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $asciiExe = "dist\data-dedup-tool.exe"
-          if (-not (Test-Path $asciiExe)) {
-            Write-Error "Executable not found: $asciiExe"
-            exit 1
-          }
-          python -c "from pathlib import Path; from scripts.build_exe import run_frozen_smoke_test; raise SystemExit(run_frozen_smoke_test(Path('dist/data-dedup-tool.exe')))"
-          if ($LASTEXITCODE -ne 0) {
-            Write-Error "Frozen EXE --smoke-test failed with exit code $LASTEXITCODE"
-            exit $LASTEXITCODE
-          }
+          def delete_url(url: str) -> int:
+              req = urllib.request.Request(
+                  url,
+                  method="DELETE",
+                  headers={"Authorization": f"{auth_scheme} {jwt}", "Accept": "application/json"},
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      return resp.status
+              except urllib.error.HTTPError as exc:
+                  return exc.code
 
-      - name: Verify EXE metadata and prepare release assets + SHA256SUMS
-        shell: pwsh
-        run: |
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $asciiExe = "dist\data-dedup-tool.exe"
-          $item = Get-Item $asciiExe
-          if ($item.Length -lt 10MB) {
-            Write-Error "Executable size is unexpectedly small: $($item.Length) bytes"
-            exit 1
-          }
-          python -c "import ctypes, sys; s = ctypes.windll.version.GetFileVersionInfoSizeW(r'dist\data-dedup-tool.exe', None); print(f'Verified PE VersionInfo size: {s} bytes'); sys.exit(0 if s > 0 else 1)"
-          if ($LASTEXITCODE -ne 0) {
-            Write-Error "Built EXE is missing Windows PE VSVersionInfo metadata."
-            exit 1
-          }
-          Copy-Item $asciiExe "dist\data-dedup-tool-windows-x64.exe" -Force
-          python -c "import zipfile; zf = zipfile.ZipFile('dist/data-dedup-tool-windows-x64.zip', 'w', compression=zipfile.ZIP_DEFLATED); zf.write('dist/data-dedup-tool.exe', arcname='\u6570\u636e\u67e5\u91cd\u7a0b\u5e8f.exe'); zf.close()"
-
-          $assets = @(
-            "dist\data-dedup-tool-windows-x64.exe",
-            "dist\data-dedup-tool-windows-x64.zip"
-          )
-          $lines = foreach ($asset in $assets) {
-            $hash = (Get-FileHash -Algorithm SHA256 -Path $asset).Hash.ToLowerInvariant()
-            $name = Split-Path -Leaf $asset
-            "$hash  $name"
-          }
-          [System.IO.File]::WriteAllLines((Resolve-Path "dist").Path + "\SHA256SUMS.txt", $lines, (New-Object System.Text.UTF8Encoding($false)))
-
-      - name: Upload Windows release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: data-dedup-tool-windows-exe
-          path: |
-            dist/data-dedup-tool-windows-x64.exe
-            dist/data-dedup-tool-windows-x64.zip
-            dist/SHA256SUMS.txt
-          if-no-files-found: error
-
-      - name: Check version tag for automatic release
-        id: release_check
-        shell: pwsh
-        run: |
-          $ref = "${{ github.ref }}"
-          $refName = "${{ github.ref_name }}"
-
-          if ($ref.StartsWith("refs/tags/v")) {
-            "should_release=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            "release_tag=$refName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          } elseif ($ref -eq "refs/heads/main") {
-            $ver = (python -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])").Trim()
-            if ([string]::IsNullOrWhiteSpace($ver)) {
-              Write-Error "Failed to read project version from pyproject.toml"
-              exit 1
-            }
-            $tag = "v$ver"
-            git fetch --tags --quiet
-            $existing = (git tag -l $tag)
-            if ([string]::IsNullOrWhiteSpace($existing)) {
-              "should_release=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-              "release_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            } else {
-              "should_release=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-              "release_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            }
-          } else {
-            "should_release=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            "release_tag=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          }
+          repo_url = f"https://hub.docker.com/v2/repositories/{urllib.parse.quote(user)}/data-dedup-tool/"
+          status = delete_url(repo_url)
+          print(f"DELETE {repo_url} -> HTTP {status}")
+          if status in (401, 403):
+              for tag in ("v2.6.0", "2.6.0", "2.6", "latest"):
+                  tag_url = f"{repo_url}tags/{urllib.parse.quote(tag)}/"
+                  t_status = delete_url(tag_url)
+                  print(f"DELETE {tag_url} -> HTTP {t_status}")
+          PY
 
   release:
     name: Publish GitHub Release
-    needs: [test-and-build, docker-publish]
-    if: needs.test-and-build.outputs.should_release == 'true'
+    needs: [test, docker-publish]
+    if: needs.test.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
-      - name: Download built release assets
-        uses: actions/download-artifact@v4
-        with:
-          name: data-dedup-tool-windows-exe
-          path: dist
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.test-and-build.outputs.release_tag }}
+          tag_name: ${{ needs.test.outputs.release_tag }}
           target_commitish: ${{ github.sha }}
-          name: "数据查重程序 ${{ needs.test-and-build.outputs.release_tag }}"
+          name: "Data Hub ${{ needs.test.outputs.release_tag }}"
           generate_release_notes: true
           body: |
             ### Docker 部署
             ```bash
-            docker pull bbplin/data-dedup-tool:${{ needs.test-and-build.outputs.release_tag }}
+            docker pull bbplin/data-hub:${{ needs.test.outputs.release_tag }}
             ```
-
-            ### Windows 桌面端下载
-            - **`data-dedup-tool-windows-x64.exe`**：Windows 64 位单文件免安装可执行程序。
-            - **`data-dedup-tool-windows-x64.zip`**：内含中文文件名 `数据查重程序.exe`。
-            - **`SHA256SUMS.txt`**：发行文件的 SHA-256 校验值。
-          files: |
-            dist/data-dedup-tool-windows-x64.exe
-            dist/data-dedup-tool-windows-x64.zip
-            dist/SHA256SUMS.txt
+            或使用仓库内的 `docker-compose.yml` 一键启动（默认端口 `28088`）。

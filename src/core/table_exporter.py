@@ -1,4 +1,4 @@
-"""Multi-format table and deduplication report exporter for 数据查重程序.
+"""Multi-format table and deduplication report exporter for Data Hub.
 
 Exports ``DataTable`` and ``TableDedupReport`` objects to:
 - Styled Excel ``.xlsx`` (single table, multi-table workbook, and rich multi-sheet

@@ -1,4 +1,4 @@
-"""SQLite WAL-mode repository with multi-library support for 数据查重程序.
+"""SQLite WAL-mode repository with multi-library support for Data Hub.
 
 Provides indexed storage for parsed catalog/code records, batch import history,
 fast search/filtering/sorting/statistics, duplicate grouping, and rolling

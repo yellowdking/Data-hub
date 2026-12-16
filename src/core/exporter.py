@@ -1,4 +1,4 @@
-"""Excel (.xlsx), CSV (UTF-8-SIG), and TXT exporters for 数据查重程序.
+"""Excel (.xlsx), CSV (UTF-8-SIG), and TXT exporters for Data Hub.
 
 Exports full/filtered database records, duplicate groups, or comparison results
 with clean styling, auto-fitted column widths, neutral Chinese headers, formula

@@ -1,7 +1,7 @@
 services:
-  data-dedup-tool:
-    image: bbplin/data-dedup-tool:latest
-    container_name: data-dedup-tool
+  data-hub:
+    image: bbplin/data-hub:latest
+    container_name: data-hub
     ports:
       - "28088:8080"
     volumes:
@@ -9,8 +9,8 @@ services:
       - ./import:/import:ro
     environment:
       - TZ=Asia/Shanghai
-      - DEDUP_DATA_DIR=/data
-      - DEDUP_SCAN_ROOTS=/import
+      - DATA_HUB_DATA_DIR=/data
+      - DATA_HUB_SCAN_ROOTS=/import
       # - APP_PASSWORD=
     restart: unless-stopped
     logging:

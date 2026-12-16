@@ -12,7 +12,7 @@ from src.web.app import create_app
 
 
 def _default_port() -> int:
-    raw = os.environ.get("DEDUP_PORT", "8080").strip()
+    raw = (os.environ.get("DATA_HUB_PORT") or os.environ.get("DEDUP_PORT", "8080")).strip()
     try:
         port = int(raw)
         if 1 <= port <= 65535:
@@ -23,10 +23,11 @@ def _default_port() -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="data-dedup-web")
+    parser = argparse.ArgumentParser(prog="data-hub")
     parser.add_argument(
         "--host",
-        default=os.environ.get("DEDUP_HOST", "0.0.0.0").strip() or "0.0.0.0",
+        default=(os.environ.get("DATA_HUB_HOST") or os.environ.get("DEDUP_HOST", "0.0.0.0")).strip()
+        or "0.0.0.0",
         help="Web 服务监听地址",
     )
     parser.add_argument(
@@ -37,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--data-dir",
-        default=os.environ.get("DEDUP_DATA_DIR", "").strip(),
+        default=(os.environ.get("DATA_HUB_DATA_DIR") or os.environ.get("DEDUP_DATA_DIR", "")).strip(),
         help="数据与配置持久化目录",
     )
     return parser

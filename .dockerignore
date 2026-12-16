@@ -9,9 +9,6 @@ __pycache__
 .pytest_cache
 .ruff_cache
 tests
-src/ui
-scripts
-build.spec
 *.db
 *.db-wal
 *.db-shm

@@ -1,8 +1,7 @@
-"""Application configuration management for 数据查重程序.
+"""Application configuration management for Data Hub.
 
 Handles persistent JSON settings, recent database history, theme preferences,
-companion-file extension filters, custom rule paths, window geometry, and
-PyInstaller frozen-bundle path resolution.
+companion-file extension filters, and custom rule paths.
 """
 
 from __future__ import annotations
@@ -10,7 +9,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -18,13 +16,12 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from .io_utils import DEFAULT_COMPANION_EXTENSIONS_LIST
 
-APP_NAME = "数据查重程序"
-APP_DIR_NAME = "DataDedupTool"
+APP_NAME = "Data Hub"
+APP_DIR_NAME = "data-hub"
 
 DEFAULT_COMPANION_EXTENSIONS: List[str] = list(DEFAULT_COMPANION_EXTENSIONS_LIST)
 
 _VALID_THEMES = {"light", "dark", "system"}
-_VALID_UI_PRESETS = {"linear", "fluent"}
 _VALID_TABLE_DENSITIES = {"comfortable", "compact"}
 _VALID_DUPLICATES_VIEW_MODES = {"flat", "grouped"}
 _VALID_DEDUP_STRATEGIES = {
@@ -33,8 +30,6 @@ _VALID_DEDUP_STRATEGIES = {
     "keep_highest_tag_score",
     "keep_longest_name",
 }
-_TABLE_COL_MIN_WIDTH = 36
-_TABLE_COL_MAX_WIDTH = 1600
 _DB_FILE_SUFFIXES = (".sqlite3", ".sqlite", ".db")
 _WINDOWS_RESERVED_NAMES = {
     "CON",
@@ -45,7 +40,7 @@ _WINDOWS_RESERVED_NAMES = {
     *(f"LPT{i}" for i in range(1, 10)),
 }
 _INVALID_DB_FILENAME_CHARS = frozenset('<>:"/\\|?*')
-_PORTABLE_PATH_FIELDS = (
+_PATH_FIELDS = (
     "current_db_path",
     "custom_rules_path",
     "default_import_dir",
@@ -53,49 +48,13 @@ _PORTABLE_PATH_FIELDS = (
 )
 
 
-def is_frozen() -> bool:
-    """Return True when running inside a PyInstaller frozen bundle."""
-    return bool(getattr(sys, "frozen", False))
-
-
 def get_app_base_dir() -> Path:
-    """Return the application base directory.
-
-    When packaged with PyInstaller, returns the directory containing the
-    executable. In source/development mode, returns the repository root.
-    """
-    if is_frozen():
-        return Path(sys.executable).resolve().parent
-    # src/core/config.py -> repo root is two levels above src/
+    """Return the application base directory (repository/container root)."""
     return Path(__file__).resolve().parent.parent.parent
 
 
-def get_resource_path(relative_path: str | Path) -> Path:
-    """Resolve a bundled resource path in both frozen and source modes."""
-    rel = Path(relative_path)
-    if is_frozen():
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            candidate = Path(meipass) / rel
-            if candidate.exists():
-                return candidate
-        return get_app_base_dir() / rel
-    return get_app_base_dir() / rel
-
-
 def get_user_data_dir(app_dir_name: str = APP_DIR_NAME) -> Path:
-    """Return a writable per-user data directory for configs, rules, and databases.
-
-    Supports portable mode if a ``portable.flag`` file exists next to the
-    frozen executable; otherwise uses ``%APPDATA%`` on Windows or
-    ``~/.local/share`` on POSIX platforms.
-    """
-    base_dir = get_app_base_dir()
-    if is_frozen() and (base_dir / "portable.flag").exists():
-        data_dir = base_dir / "user_data"
-        data_dir.mkdir(parents=True, exist_ok=True)
-        return data_dir
-
+    """Return a writable per-user data directory for configs, rules, and databases."""
     if os.name == "nt":
         appdata = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA")
         if appdata:
@@ -168,20 +127,6 @@ def _safe_int(
     return parsed
 
 
-def _safe_opt_int(value: Any) -> Optional[int]:
-    """Safely parse an optional integer (rejects bools, non-finite, and non-int types)."""
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    if isinstance(value, int):
-        try:
-            return int(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-    return None
-
-
 def _safe_bool(value: Any, default: bool) -> bool:
     """Safely parse a boolean field with sensible string/numeric handling."""
     if isinstance(value, bool):
@@ -208,96 +153,6 @@ def _safe_str(value: Any, default: str = "") -> str:
     return default
 
 
-def _safe_str_list(value: Any) -> List[str]:
-    """Parse a JSON list of non-empty stripped strings, preserving first-seen order."""
-    if not isinstance(value, list):
-        return []
-    result: List[str] = []
-    seen: set[str] = set()
-    for item in value:
-        if not isinstance(item, str):
-            continue
-        cleaned = item.strip()
-        if cleaned and cleaned not in seen:
-            seen.add(cleaned)
-            result.append(cleaned)
-    return result
-
-
-@dataclass
-class TableLayoutState:
-    """Persistent per-table column visibility, visual order, widths, and sort state."""
-
-    visible_cols: List[str] = field(default_factory=list)
-    column_order: List[str] = field(default_factory=list)
-    column_widths: Dict[str, int] = field(default_factory=dict)
-    sort_col: str = ""
-    sort_desc: bool = False
-    known_cols: List[str] = field(default_factory=list)
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Serialize layout state to a plain JSON-compatible dictionary."""
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, data: Optional[Dict[str, Any]]) -> "TableLayoutState":
-        """Create a ``TableLayoutState`` with per-field fault tolerance."""
-        if not isinstance(data, dict):
-            return cls()
-
-        raw_widths = data.get("column_widths")
-        widths: Dict[str, int] = {}
-        if isinstance(raw_widths, dict):
-            for raw_key, raw_val in raw_widths.items():
-                if not isinstance(raw_key, str):
-                    continue
-                key = raw_key.strip()
-                if not key or raw_val is None or isinstance(raw_val, bool):
-                    continue
-                if isinstance(raw_val, float) and not math.isfinite(raw_val):
-                    continue
-                try:
-                    width = int(raw_val)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                widths[key] = max(_TABLE_COL_MIN_WIDTH, min(_TABLE_COL_MAX_WIDTH, width))
-
-        return cls(
-            visible_cols=_safe_str_list(data.get("visible_cols")),
-            column_order=_safe_str_list(data.get("column_order")),
-            column_widths=widths,
-            sort_col=_safe_str(data.get("sort_col"), ""),
-            sort_desc=_safe_bool(data.get("sort_desc"), False),
-            known_cols=_safe_str_list(data.get("known_cols")),
-        )
-
-
-@dataclass
-class WindowGeometry:
-    """Stored desktop window dimensions and position."""
-
-    width: int = 1280
-    height: int = 800
-    x: Optional[int] = None
-    y: Optional[int] = None
-    maximized: bool = False
-    qt_geometry_b64: str = ""
-
-    @classmethod
-    def from_dict(cls, data: Optional[Dict[str, Any]]) -> "WindowGeometry":
-        if not isinstance(data, dict):
-            return cls()
-        raw_b64 = data.get("qt_geometry_b64")
-        return cls(
-            width=_safe_int(data.get("width"), 1280, min_val=640),
-            height=_safe_int(data.get("height"), 800, min_val=480),
-            x=_safe_opt_int(data.get("x")),
-            y=_safe_opt_int(data.get("y")),
-            maximized=_safe_bool(data.get("maximized"), False),
-            qt_geometry_b64=raw_b64 if isinstance(raw_b64, str) else "",
-        )
-
-
 @dataclass
 class AppConfig:
     """Persistent application settings."""
@@ -306,7 +161,6 @@ class AppConfig:
     recent_db_paths: List[str] = field(default_factory=list)
     max_recent_dbs: int = 10
     theme: str = "light"
-    ui_preset: str = "linear"
     table_density: str = "comfortable"
     ignore_companion_files: bool = True
     companion_extensions: List[str] = field(
@@ -318,10 +172,7 @@ class AppConfig:
     default_dedup_strategy: str = "keep_highest_tag_score"
     default_import_dir: str = ""
     default_export_dir: str = ""
-    window_geometry: WindowGeometry = field(default_factory=WindowGeometry)
-    table_layouts: Dict[str, TableLayoutState] = field(default_factory=dict)
     db_display_names: Dict[str, str] = field(default_factory=dict)
-    splitter_states: Dict[str, List[int]] = field(default_factory=dict)
     duplicates_view_mode: str = "flat"
     show_advanced_fields: bool = False
 
@@ -337,9 +188,6 @@ class AppConfig:
 
         raw_theme = _safe_str(data.get("theme"), "light").lower()
         theme = raw_theme if raw_theme in _VALID_THEMES else "light"
-
-        raw_preset = _safe_str(data.get("ui_preset"), "linear").lower()
-        ui_preset = raw_preset if raw_preset in _VALID_UI_PRESETS else "linear"
 
         raw_density = _safe_str(data.get("table_density"), "comfortable").lower()
         table_density = raw_density if raw_density in _VALID_TABLE_DENSITIES else "comfortable"
@@ -382,16 +230,6 @@ class AppConfig:
             else "keep_highest_tag_score"
         )
 
-        raw_layouts = data.get("table_layouts")
-        table_layouts: Dict[str, TableLayoutState] = {}
-        if isinstance(raw_layouts, dict):
-            for raw_tid, raw_state in raw_layouts.items():
-                if not isinstance(raw_tid, str) or not isinstance(raw_state, dict):
-                    continue
-                tid = raw_tid.strip()
-                if tid:
-                    table_layouts[tid] = TableLayoutState.from_dict(raw_state)
-
         raw_display_names = data.get("db_display_names")
         db_display_names: Dict[str, str] = {}
         if isinstance(raw_display_names, dict):
@@ -403,29 +241,6 @@ class AppConfig:
                 if p_key and alias:
                     db_display_names[p_key] = alias
 
-        raw_splitters = data.get("splitter_states")
-        splitter_states: Dict[str, List[int]] = {}
-        if isinstance(raw_splitters, dict):
-            for raw_skey, raw_sizes in raw_splitters.items():
-                if not isinstance(raw_skey, str) or not isinstance(raw_sizes, list):
-                    continue
-                skey = raw_skey.strip()
-                if not skey:
-                    continue
-                parsed_sizes: List[int] = []
-                for item in raw_sizes[:16]:
-                    if item is None or isinstance(item, bool):
-                        continue
-                    if isinstance(item, float) and not math.isfinite(item):
-                        continue
-                    try:
-                        val = int(item)
-                    except (TypeError, ValueError, OverflowError):
-                        continue
-                    parsed_sizes.append(max(0, min(20000, val)))
-                if len(parsed_sizes) >= 2:
-                    splitter_states[skey] = parsed_sizes
-
         raw_dup_mode = _safe_str(data.get("duplicates_view_mode"), "flat").lower()
         dup_mode = (
             raw_dup_mode if raw_dup_mode in _VALID_DUPLICATES_VIEW_MODES else "flat"
@@ -436,7 +251,6 @@ class AppConfig:
             recent_db_paths=recent[:max_recent],
             max_recent_dbs=max_recent,
             theme=theme,
-            ui_preset=ui_preset,
             table_density=table_density,
             ignore_companion_files=_safe_bool(data.get("ignore_companion_files"), True),
             companion_extensions=normalized_exts,
@@ -446,10 +260,7 @@ class AppConfig:
             default_dedup_strategy=strategy,
             default_import_dir=_safe_str(data.get("default_import_dir"), ""),
             default_export_dir=_safe_str(data.get("default_export_dir"), ""),
-            window_geometry=WindowGeometry.from_dict(data.get("window_geometry")),
-            table_layouts=table_layouts,
             db_display_names=db_display_names,
-            splitter_states=splitter_states,
             duplicates_view_mode=dup_mode,
             show_advanced_fields=_safe_bool(data.get("show_advanced_fields"), False),
         )
@@ -486,16 +297,6 @@ class ConfigManager:
     def data_dir(self) -> Path:
         return self._data_dir
 
-    def is_portable(self) -> bool:
-        """Return True if running in portable mode (``portable.flag`` present)."""
-        if is_frozen() and (get_app_base_dir() / "portable.flag").exists():
-            return True
-        if (self._data_dir / "portable.flag").exists():
-            return True
-        if (self._data_dir.parent / "portable.flag").exists():
-            return True
-        return False
-
     def _resolve_stored_path(self, raw_path: str) -> str:
         """Resolve a stored path (converting relative paths against ``self._data_dir``)."""
         cleaned = str(raw_path or "").strip()
@@ -506,20 +307,8 @@ class ConfigManager:
             return str((self._data_dir / p).resolve())
         return cleaned
 
-    def _to_portable_path(self, raw_path: str) -> str:
-        """Convert paths inside ``self._data_dir`` to POSIX relative paths in portable mode."""
-        cleaned = str(raw_path or "").strip()
-        if not cleaned or cleaned == ":memory:" or not self.is_portable():
-            return cleaned
-        try:
-            resolved = Path(cleaned).resolve()
-            rel = resolved.relative_to(self._data_dir)
-            return rel.as_posix()
-        except (ValueError, OSError):
-            return cleaned
-
     def _resolve_config_paths(self, cfg: AppConfig) -> AppConfig:
-        for attr in _PORTABLE_PATH_FIELDS:
+        for attr in _PATH_FIELDS:
             val = getattr(cfg, attr, "")
             if val:
                 setattr(cfg, attr, self._resolve_stored_path(val))
@@ -567,7 +356,6 @@ class ConfigManager:
             raw_text = self.config_path.read_text(encoding="utf-8")
             parsed = json.loads(raw_text)
         except json.JSONDecodeError:
-            # Quarantine syntactically corrupt JSON for troubleshooting and fall back to defaults.
             corrupt_path = self.config_path.with_suffix(".corrupt.json")
             try:
                 if self.config_path.exists():
@@ -578,7 +366,6 @@ class ConfigManager:
             self.config = cfg
             return cfg
         except OSError:
-            # Transient read/permission error: do not destroy config file on disk.
             cfg = self._apply_default_paths(AppConfig())
             self.config = cfg
             return cfg
@@ -596,22 +383,7 @@ class ConfigManager:
         self._apply_default_paths(self.config)
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
 
-        data = self.config.to_dict()
-        if self.is_portable():
-            for attr in _PORTABLE_PATH_FIELDS:
-                if data.get(attr):
-                    data[attr] = self._to_portable_path(str(data[attr]))
-            if isinstance(data.get("recent_db_paths"), list):
-                data["recent_db_paths"] = [
-                    self._to_portable_path(str(p)) for p in data["recent_db_paths"]
-                ]
-            if isinstance(data.get("db_display_names"), dict):
-                data["db_display_names"] = {
-                    self._to_portable_path(str(k)): v
-                    for k, v in data["db_display_names"].items()
-                }
-
-        payload = json.dumps(data, ensure_ascii=False, indent=2)
+        payload = json.dumps(self.config.to_dict(), ensure_ascii=False, indent=2)
         tmp_path: Optional[Path] = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -685,56 +457,6 @@ class ConfigManager:
             for ext in self.config.companion_extensions
             if normalize_extension(ext)
         }
-
-    def update_window_geometry(
-        self,
-        *,
-        width: Optional[int] = None,
-        height: Optional[int] = None,
-        x: Optional[int] = None,
-        y: Optional[int] = None,
-        maximized: Optional[bool] = None,
-        qt_geometry_b64: Optional[str] = None,
-    ) -> WindowGeometry:
-        """Update stored window geometry fields."""
-        geom = self.config.window_geometry
-        if width is not None:
-            geom.width = max(640, int(width))
-        if height is not None:
-            geom.height = max(480, int(height))
-        if x is not None:
-            geom.x = int(x)
-        if y is not None:
-            geom.y = int(y)
-        if maximized is not None:
-            geom.maximized = bool(maximized)
-        if qt_geometry_b64 is not None:
-            geom.qt_geometry_b64 = qt_geometry_b64
-        return geom
-
-    def get_table_layout(self, table_id: str) -> Optional[TableLayoutState]:
-        """Return stored layout state for ``table_id``, if any."""
-        return self.config.table_layouts.get(table_id)
-
-    def set_table_layout(self, table_id: str, state: TableLayoutState) -> None:
-        """Store or overwrite the layout state for ``table_id`` in memory."""
-        tid = (table_id or "").strip()
-        if tid:
-            self.config.table_layouts[tid] = state
-
-    def reset_table_layouts(
-        self,
-        table_id: Optional[str] = None,
-        *,
-        save: bool = False,
-    ) -> None:
-        """Clear persisted table layouts (for one table or all tables)."""
-        if table_id is None:
-            self.config.table_layouts.clear()
-        else:
-            self.config.table_layouts.pop(table_id, None)
-        if save:
-            self.save()
 
     @staticmethod
     def _normalize_db_key(path: str | Path) -> str:
@@ -841,7 +563,6 @@ class ConfigManager:
                 updated_recent.append(candidate)
         self.config.recent_db_paths = updated_recent[: self.config.max_recent_dbs]
 
-        # Extract and clear any existing alias for old_path (and stale target alias)
         old_alias: Optional[str] = None
         for k in list(self.config.db_display_names.keys()):
             if os.path.normcase(self._normalize_db_key(k)) == old_norm:
@@ -857,7 +578,7 @@ class ConfigManager:
 
     @classmethod
     def sanitize_db_filename(cls, name: str) -> str:
-        """Derive a Windows-safe database filename stem from user input."""
+        """Derive a safe database filename stem from user input."""
         stem = cls._strip_single_db_suffix(name)
         cleaned = "".join(
             "_" if (ord(ch) < 32 or ch in _INVALID_DB_FILENAME_CHARS) else ch
@@ -872,7 +593,7 @@ class ConfigManager:
 
     @classmethod
     def validate_db_filename(cls, name: str) -> tuple[bool, str]:
-        """Validate a user-supplied database name for Windows-safe filename creation."""
+        """Validate a user-supplied database name for safe filename creation."""
         raw = str(name or "").strip()
         if not raw:
             return False, "名称不能为空"
@@ -888,35 +609,6 @@ class ConfigManager:
         if stem.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED_NAMES:
             return False, "名称不能使用系统保留名称"
         return True, ""
-
-    def get_splitter_sizes(self, key: str) -> Optional[List[int]]:
-        """Return persisted splitter sizes for ``key``, if available."""
-        skey = (key or "").strip()
-        if not skey:
-            return None
-        sizes = self.config.splitter_states.get(skey)
-        return list(sizes) if sizes and len(sizes) >= 2 else None
-
-    def set_splitter_sizes(self, key: str, sizes: Sequence[int]) -> None:
-        """Persist clamped splitter pane sizes for ``key`` in memory."""
-        skey = (key or "").strip()
-        if not skey:
-            return
-        cleaned: List[int] = []
-        for item in list(sizes)[:16]:
-            if item is None or isinstance(item, bool):
-                continue
-            if isinstance(item, float) and not math.isfinite(item):
-                continue
-            try:
-                val = int(item)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            cleaned.append(max(0, min(20000, val)))
-        if len(cleaned) >= 2:
-            self.config.splitter_states[skey] = cleaned
-        else:
-            self.config.splitter_states.pop(skey, None)
 
     def reset_to_defaults(self) -> AppConfig:
         """Reset settings to factory defaults while keeping data_dir paths."""

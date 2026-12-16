@@ -88,7 +88,7 @@ from src.core.table_exporter import (
     export_table_word,
 )
 
-_FALLBACK_VERSION = "2.6.0"
+_FALLBACK_VERSION = "1.0.0"
 _MAX_SESSIONS = 16
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 
@@ -105,7 +105,7 @@ def resolve_app_version() -> str:
         except Exception:
             pass
     try:
-        ver = importlib.metadata.version("data-dedup-tool").strip()
+        ver = importlib.metadata.version("data-hub").strip()
         if ver:
             return ver
     except Exception:
@@ -114,8 +114,12 @@ def resolve_app_version() -> str:
 
 
 def parse_scan_roots(raw: Optional[str] = None) -> list[Path]:
-    """Parse ``DEDUP_SCAN_ROOTS`` safely for both Windows and POSIX paths."""
-    text = raw if raw is not None else os.environ.get("DEDUP_SCAN_ROOTS", "")
+    """Parse ``DATA_HUB_SCAN_ROOTS`` (or legacy ``DEDUP_SCAN_ROOTS``) safely."""
+    text = (
+        raw
+        if raw is not None
+        else (os.environ.get("DATA_HUB_SCAN_ROOTS") or os.environ.get("DEDUP_SCAN_ROOTS", ""))
+    )
     if not text or not text.strip():
         return []
     sep = r"[;\r\n]+" if os.name == "nt" else r"[:;\r\n]+"
@@ -331,7 +335,7 @@ class WebAppService:
     def _resolve_data_dir(data_dir: Optional[str | Path]) -> Path:
         if data_dir is not None and str(data_dir).strip():
             return Path(str(data_dir)).expanduser().resolve()
-        env_dir = os.environ.get("DEDUP_DATA_DIR", "").strip()
+        env_dir = (os.environ.get("DATA_HUB_DATA_DIR") or os.environ.get("DEDUP_DATA_DIR", "")).strip()
         if env_dir:
             return Path(env_dir).expanduser().resolve()
         if os.name != "nt" and Path("/data").is_dir():
@@ -1008,7 +1012,7 @@ class WebAppService:
     ) -> dict[str, Any]:
         roots = self.get_scan_roots()
         if not roots:
-            raise ValueError("未配置服务器扫描根目录 (DEDUP_SCAN_ROOTS)")
+            raise ValueError("未配置服务器扫描根目录 (DATA_HUB_SCAN_ROOTS)")
         target = Path(folder_path).expanduser().resolve()
         if not is_within_roots(target, roots):
             raise ValueError("目录不在允许的扫描根路径范围内")

@@ -1,4 +1,4 @@
-"""Multi-table merging (union_all, union_dedup, join) and DB import for 数据查重程序.
+"""Multi-table merging (union_all, union_dedup, join) and DB import for Data Hub.
 
 Provides:
 - ``merge_tables``: vertical concatenation (``union_all``), vertical merge with

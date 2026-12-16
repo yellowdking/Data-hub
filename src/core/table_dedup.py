@@ -1,4 +1,4 @@
-"""Multi-table deduplication, set-analysis, and shared row-key helpers for 数据查重程序.
+"""Multi-table deduplication, set-analysis, and shared row-key helpers for Data Hub.
 
 Provides ``run_multi_table_dedup`` supporting both ``smart_code`` extraction via
 ``CodeParser`` and general-purpose ``column_value`` (single or composite key)
