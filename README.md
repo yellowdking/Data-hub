@@ -16,11 +16,9 @@ services:
       - "28088:8080"
     volumes:
       - /opt/Data_Dedup_Tool/data:/data
-      - /opt/Data_Dedup_Tool/import:/import:ro
     environment:
       - TZ=Asia/Shanghai
       - DATA_HUB_DATA_DIR=/data
-      - DATA_HUB_SCAN_ROOTS=/import
       # - APP_PASSWORD=
     restart: unless-stopped
 ```
@@ -41,7 +39,7 @@ docker compose pull && docker compose up -d
 | `DATA_HUB_HOST` | `0.0.0.0` | 监听地址 |
 | `DATA_HUB_PORT` | `8080` | 服务端口 |
 | `DATA_HUB_DATA_DIR` | `/data` | 配置、规则、数据库与备份目录 |
-| `DATA_HUB_SCAN_ROOTS` | 空 | 允许浏览器端直接扫描的容器内目录（多个路径用 `:` 分隔） |
+| `DATA_HUB_SCAN_ROOTS` | 空 | 可选，允许扫描的容器内挂载目录（多个用 `:` 分隔） |
 | `APP_PASSWORD` | 空 | 可选访问密码；留空免登录 |
 
 ## 核心功能

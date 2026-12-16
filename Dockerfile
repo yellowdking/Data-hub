@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src ./src
 
-RUN mkdir -p /data /import
+RUN mkdir -p /data
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONUTF8=1 \

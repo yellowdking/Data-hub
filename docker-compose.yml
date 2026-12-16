@@ -6,11 +6,9 @@ services:
       - "28088:8080"
     volumes:
       - ./data:/data
-      - ./import:/import:ro
     environment:
       - TZ=Asia/Shanghai
       - DATA_HUB_DATA_DIR=/data
-      - DATA_HUB_SCAN_ROOTS=/import
       # - APP_PASSWORD=
     restart: unless-stopped
     logging:
