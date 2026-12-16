@@ -859,6 +859,11 @@ class TestDatabaseRepository:
             assert repo.count_records(search="FBK_001") == 1
             assert repo.count_records(search="fallback") == 1
 
+        try:
+            import PySide6  # noqa: F401
+        except ImportError:
+            return
+
         # Verify AppContext lifecycle signals & undo_batch
         from src.ui.app_context import AppContext
 
