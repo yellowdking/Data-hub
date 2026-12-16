@@ -1,0 +1,20 @@
+services:
+  data-dedup-tool:
+    image: bbplin/data-dedup-tool:latest
+    container_name: data-dedup-tool
+    ports:
+      - "28088:8080"
+    volumes:
+      - ./data:/data
+      - ./import:/import:ro
+    environment:
+      - TZ=Asia/Shanghai
+      - DEDUP_DATA_DIR=/data
+      - DEDUP_SCAN_ROOTS=/import
+      # - APP_PASSWORD=
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"

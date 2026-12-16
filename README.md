@@ -3,11 +3,18 @@
 [![CI & Windows Release](https://github.com/yellowdking/data-dedup-tool/actions/workflows/ci-release.yml/badge.svg)](https://github.com/yellowdking/data-dedup-tool/actions/workflows/ci-release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-一款面向 Windows 桌面的高效数据查重与多表处理程序（**v2.5.0**）。采用极简高质感专业桌面界面设计，支持 **Word (`.docx`) / Excel (`.xlsx`, `.xlsm`) / CSV / TSV / TXT / 目录树 / 本地文件夹** 多格式批量导入与解析，内置多模式智能编码识别引擎、**可自由拖拽重排与右键自定义列的持久化表格系统**、**极速去重复制编码工作流**、**双列表覆盖率与缺漏对比**、**多表工作台**（跨表查重、表内查重、交集与独有分析、多模式合并）以及 SQLite 本地多库索引，并支持一键导出带样式的多工作表 Excel、高速 Word 文档、CSV 与 TXT 报表。
+一款支持 **Windows 桌面** 与 **Docker Web 服务端** 的数据查重与多表处理程序（**v2.6.0**）。支持 **Word (`.docx`) / Excel (`.xlsx`, `.xlsm`) / CSV / TSV / TXT / 目录树 / 本地与服务器目录** 批量导入，内置多模式智能编码识别、重复项清理、双列表覆盖率对比、多表工作台以及 SQLite 多库管理，并支持导出 Excel、Word、CSV 与 TXT 报表。
 
-## v2.5.0 重点更新
+## v2.6.0 重点更新
+
+- **Docker Web 模式**：新增基于 FastAPI 的 Web 界面与多架构 Docker 镜像（`linux/amd64` / `linux/arm64`），支持浏览器直接管理总库、批量导入、服务器目录扫描、查重对比、多表处理与规则备份。
+
+<details>
+<summary>查看 v2.5.0 更新摘要</summary>
 
 - **主题切换更快**：优化浅色 / 深色主题切换速度，窗口标题栏与界面同步显示，连续切换更流畅。
+
+</details>
 
 <details>
 <summary>查看 v2.4.1 更新摘要</summary>
@@ -133,11 +140,33 @@
 
 ## 快速开始
 
-### 方式一：直接下载预编译版本（推荐）
+### 方式一：Docker 部署（Web 版）
+
+```yaml
+services:
+  data-dedup-tool:
+    image: bbplin/data-dedup-tool:latest
+    container_name: data-dedup-tool
+    ports:
+      - "28088:8080"
+    volumes:
+      - /opt/Data_Dedup_Tool/data:/data
+      - /opt/Data_Dedup_Tool/import:/import:ro
+    environment:
+      - TZ=Asia/Shanghai
+      - DEDUP_DATA_DIR=/data
+      - DEDUP_SCAN_ROOTS=/import
+      # - APP_PASSWORD=
+    restart: unless-stopped
+```
+
+启动后访问 `http://<服务器IP>:28088`。
+
+### 方式二：直接下载预编译版本（Windows 桌面）
 
 前往 [Releases](https://github.com/yellowdking/data-dedup-tool/releases) 页面下载最新版本的 `data-dedup-tool-windows-x64.exe`（或解压 `data-dedup-tool-windows-x64.zip` 中的 `数据查重程序.exe`），双击即可运行，无需安装 Python 环境。可对照随附的 `SHA256SUMS.txt` 校验文件完整性。
 
-### 方式二：源码运行
+### 方式三：源码运行
 
 要求 Python 3.11 及以上版本（推荐 Python 3.12+）：
 

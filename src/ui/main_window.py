@@ -63,7 +63,7 @@ from src.ui.win32_style import (
     sync_win32_theme,
 )
 
-_FALLBACK_VERSION = "2.5.0"
+_FALLBACK_VERSION = "2.6.0"
 _DB_FILE_EXTENSIONS = {".db", ".sqlite", ".sqlite3"}
 
 

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-density="comfortable">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>数据查重</title>
+  <link rel="stylesheet" href="/static/app.css?v=1" />
+</head>
+<body>
+  <div id="authGate" class="auth-gate hidden">
+    <div class="auth-card">
+      <div class="auth-title">数据查重</div>
+      <input id="authPassword" type="password" class="input" placeholder="输入访问密码" />
+      <button id="authSubmitBtn" class="btn btn-primary full">登录</button>
+    </div>
+  </div>
+
+  <div id="appShell" class="app-shell">
+    <aside class="sidebar">
+      <div class="brand-row">
+        <span class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="8" height="7" rx="1.5"/>
+            <rect x="13" y="4" width="8" height="7" rx="1.5"/>
+            <rect x="3" y="13" width="8" height="7" rx="1.5"/>
+            <path d="M13 16.5h8M17 13v7"/>
+          </svg>
+        </span>
+        <span class="brand-title">数据查重</span>
+      </div>
+
+      <div class="db-switcher">
+        <button id="dbSwitcherBtn" class="db-btn" type="button">
+          <span id="dbActiveName" class="db-name">默认总库</span>
+          <span id="dbActiveCount" class="pill pill-muted">0</span>
+        </button>
+        <div id="dbMenu" class="popover-menu hidden">
+          <div id="dbList" class="db-menu-list"></div>
+          <div class="menu-divider"></div>
+          <button class="menu-item" data-db-action="create">新建库</button>
+          <button class="menu-item" data-db-action="rename">重命名</button>
+          <button class="menu-item" data-db-action="upload">上传库</button>
+          <button class="menu-item" data-db-action="download">下载库</button>
+        </div>
+        <input id="dbUploadInput" type="file" accept=".db,.sqlite,.sqlite3" class="hidden" />
+      </div>
+
+      <div class="nav-section">总库</div>
+      <nav class="nav-group">
+        <button class="nav-item active" data-view="library">
+          <span class="nav-label">数据总库</span>
+          <span id="badgeLibrary" class="pill pill-muted hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="duplicates">
+          <span class="nav-label">重复项</span>
+          <span id="badgeDuplicates" class="pill pill-warning hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="import">
+          <span class="nav-label">批量导入</span>
+        </button>
+      </nav>
+
+      <div class="nav-section">工具</div>
+      <nav class="nav-group">
+        <button class="nav-item" data-view="compare">
+          <span class="nav-label">查重对比</span>
+        </button>
+        <button class="nav-item" data-view="tables">
+          <span class="nav-label">多表处理</span>
+        </button>
+      </nav>
+
+      <div class="nav-spacer"></div>
+      <div class="menu-divider"></div>
+      <nav class="nav-group">
+        <button class="nav-item" data-view="settings">
+          <span class="nav-label">规则设置</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span id="appVersionBadge" class="pill pill-muted">v2.6.0</span>
+        <div class="footer-actions">
+          <button id="logoutBtn" class="icon-btn hidden" title="退出">退出</button>
+          <button id="themeToggleBtn" class="icon-btn" title="切换主题" type="button">◑</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="page-header">
+        <div class="page-header-left">
+          <button id="mobileNavBtn" class="icon-btn mobile-only" type="button">☰</button>
+          <h1 id="pageTitle" class="page-title">数据总库</h1>
+          <div id="pageMeta" class="page-meta"></div>
+        </div>
+        <div id="pageActions" class="page-actions"></div>
+      </header>
+
+      <main id="viewContainer" class="view-body"></main>
+    </div>
+  </div>
+
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle" class="modal-title"></h3>
+        <button id="modalCloseBtn" class="icon-btn" type="button">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFoot" class="modal-foot"></div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/static/app.js?v=1"></script>
+  <script src="/static/views.js?v=1"></script>
+</body>
+</html>

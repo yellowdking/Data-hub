@@ -101,7 +101,7 @@ excludes = [
     "lxml.isoschematron",
     "lxml.cssselect",
     "lxml.doctestcompare",
-    # Unused standard / dev / scientific packages
+    # Unused standard / dev / scientific / web packages
     "tkinter",
     "PIL",
     "unittest",
@@ -110,6 +110,18 @@ excludes = [
     "numpy",
     "scipy",
     "pandas",
+    "fastapi",
+    "uvicorn",
+    "starlette",
+    "pydantic",
+    "pydantic_core",
+    "anyio",
+    "httpx",
+    "httpcore",
+    "h11",
+    "click",
+    "multipart",
+    "python_multipart",
 ]
 
 a = Analysis(
