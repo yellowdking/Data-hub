@@ -371,3 +371,40 @@ def test_optional_password_auth(tmp_path: Path):
         assert client.get("/api/bootstrap").status_code == 200
         assert client.post("/api/auth/logout").status_code == 200
         assert client.get("/api/bootstrap").status_code == 401
+
+
+def test_import_default_include_duplicates_and_duplicates_ui_copy(web_env):
+    client: TestClient = web_env["client"]
+
+    # Static JS exposes default checked import duplicate options & duplicates copy UI
+    r_js = client.get("/static/app.js")
+    assert r_js.status_code == 200
+    js = r_js.text
+    assert "includeDbDup: true" in js
+    assert "includeBatchDup: true" in js
+    assert 'id="dupCopyMenu"' in js
+    assert 'data-copy-fmt="filenames"' in js
+    assert "data-copy-code" in js
+    assert "data-copy-name" in js
+
+    # Seed initial record
+    pv1 = client.post("/api/import/preview-text", json={"text": "DUP-001"}).json()
+    c1 = client.post(f"/api/import/preview/{pv1['preview_id']}/commit", json={})
+    assert c1.status_code == 200
+    assert c1.json()["added_count"] == 1
+
+    # Preview text containing 1 DB duplicate + 1 batch duplicate + 1 new item
+    pv2 = client.post(
+        "/api/import/preview-text",
+        json={"text": "DUP-001\nNEW-002\nNEW-002"},
+    ).json()
+    assert pv2["summary"]["new_count"] == 1
+    assert pv2["summary"]["db_duplicate_count"] == 1
+    assert pv2["summary"]["batch_duplicate_count"] == 1
+
+    # Commit with default payload {} includes both DB and batch duplicates
+    c2 = client.post(f"/api/import/preview/{pv2['preview_id']}/commit", json={})
+    assert c2.status_code == 200
+    assert c2.json()["added_count"] == 3
+    assert c2.json()["stats"]["total_records"] == 4
+    assert c2.json()["stats"]["duplicate_groups"] == 2

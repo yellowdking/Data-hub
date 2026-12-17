@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "data-hub"
-version = "1.0.1"
+version = "1.0.2"
 description = "轻量级 Docker 数据编码查重、覆盖率对比与多表合并工作台（FastAPI Web UI · SQLite FTS5 · Excel/Word/CSV 报表）"
 readme = "README.md"
 license = { text = "MIT" }

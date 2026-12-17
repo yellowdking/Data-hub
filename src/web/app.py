@@ -130,8 +130,8 @@ class PreviewFixRequest(BaseModel):
 
 class PreviewCommitRequest(BaseModel):
     include_multiparts: bool = True
-    include_db_duplicates: bool = False
-    include_batch_duplicates: bool = False
+    include_db_duplicates: bool = True
+    include_batch_duplicates: bool = True
 
 
 class DuplicatePlanRequest(BaseModel):

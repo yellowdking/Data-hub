@@ -597,7 +597,15 @@ table.data-table tbody tr:hover {
   font-size: 12px;
 }
 
+.cell-text-truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .copy-inline {
+  flex-shrink: 0;
   opacity: 0;
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
@@ -606,6 +614,10 @@ table.data-table tbody tr:hover {
   padding: 1px 6px;
   font-size: 11px;
   cursor: pointer;
+}
+
+.copy-inline.copy-visible {
+  opacity: 0.78;
 }
 
 tr:hover .copy-inline {

@@ -29,8 +29,8 @@
         tab: "new",
         ignoreCompanion: true,
         includeMultiparts: true,
-        includeDbDup: false,
-        includeBatchDup: false,
+        includeDbDup: true,
+        includeBatchDup: true,
         lastBatch: null,
       },
       compare: {
@@ -702,16 +702,35 @@
             <button class="menu-item" data-strat="clear">清空勾选</button>
           </div>
         </div>
-        <button id="dupCopyBtn" class="btn">复制编码</button>
+        <div class="dropdown">
+          <button id="dupCopyBtn" class="btn" type="button">复制编码 ▾</button>
+          <div id="dupCopyMenu" class="dropdown-menu hidden">
+            <button class="menu-item" type="button" data-copy-fmt="lines">按行复制</button>
+            <button class="menu-item" type="button" data-copy-fmt="space">空格分隔</button>
+            <button class="menu-item" type="button" data-copy-fmt="comma">逗号分隔</button>
+            <button class="menu-item" type="button" data-copy-fmt="regex">正则 OR</button>
+            <div class="menu-divider"></div>
+            <button class="menu-item" type="button" data-copy-fmt="filenames">复制文件名（按行）</button>
+          </div>
+        </div>
       </div>
       <div id="dupTableWrap" class="table-wrap"></div>
     `;
+
+    const getVisibleRecords = () =>
+      (st.data?.groups || []).flatMap((g) => g.records || []);
 
     const updateBtn = () => {
       const btn = $("#dupDeleteBtn");
       const cnt = st.selectedIds.size;
       btn.disabled = cnt === 0;
       btn.textContent = `删除已选 (${cnt})`;
+
+      const copyBtn = $("#dupCopyBtn");
+      if (copyBtn) {
+        const visSel = getVisibleRecords().filter((r) => st.selectedIds.has(r.id)).length;
+        copyBtn.textContent = visSel > 0 ? `复制已选 (${visSel}) ▾` : "复制编码 ▾";
+      }
     };
 
     const render = () => {
@@ -728,22 +747,36 @@
           rowsHtml.push(`
             <tr style="background:var(--bg-surface-alt);font-weight:600">
               <td colspan="8">
-                <span class="code-text">${App.esc(grp.canonical_code)}</span>
-                <span class="pill pill-warning" style="margin-left:8px">${grp.count} 条</span>
-                ${grp.is_possible_multipart ? `<span class="pill pill-accent" style="margin-left:4px">疑似分集</span>` : ""}
+                <div class="toolbar" style="gap:8px">
+                  <span class="code-text">${App.esc(grp.canonical_code)}</span>
+                  ${grp.canonical_code ? `<button type="button" class="copy-inline copy-visible" data-copy-code="${App.esc(grp.canonical_code)}" title="复制该组编码">复制</button>` : ""}
+                  <span class="pill pill-warning">${grp.count} 条</span>
+                  ${grp.is_possible_multipart ? `<span class="pill pill-accent">疑似分集</span>` : ""}
+                </div>
               </td>
             </tr>
           `);
         }
         for (const r of grp.records) {
+          const dispName = r.file_name || r.raw_text || "";
           rowsHtml.push(`
             <tr>
               <td><input class="dup-chk" type="checkbox" data-id="${r.id}" ${st.selectedIds.has(r.id) ? "checked" : ""} /></td>
-              <td><span class="code-text">${App.esc(r.canonical_code)}</span></td>
+              <td>
+                <div class="code-cell">
+                  <span class="code-text">${App.esc(r.canonical_code || "-")}</span>
+                  ${r.canonical_code ? `<button type="button" class="copy-inline copy-visible" data-copy-code="${App.esc(r.canonical_code)}" title="复制编码">复制</button>` : ""}
+                </div>
+              </td>
               <td>${grp.count}</td>
               <td>${App.esc(r.tags_str)}</td>
               <td>${App.esc(r.part)}</td>
-              <td title="${App.esc(r.full_path || r.file_name)}">${App.esc(r.file_name || r.raw_text)}</td>
+              <td title="${App.esc(r.full_path || dispName)}">
+                <div class="code-cell">
+                  <span class="cell-text-truncate">${App.esc(dispName)}</span>
+                  ${dispName ? `<button type="button" class="copy-inline" data-copy-name="${App.esc(dispName)}" title="复制文件名">复制</button>` : ""}
+                </div>
+              </td>
               <td>${App.esc(r.source_name)}</td>
               <td><button class="btn btn-sm btn-ghost keep-only-btn" data-code="${App.esc(grp.canonical_code)}" data-keep="${r.id}">仅留此条</button></td>
             </tr>
@@ -754,7 +787,7 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th style="width:36px"></th>
+              <th style="width:36px"><input id="dupChkAll" type="checkbox" title="全选/取消全选" /></th>
               <th>标准编码</th>
               <th>重复数</th>
               <th>标签</th>
@@ -767,12 +800,44 @@
           <tbody>${rowsHtml.join("")}</tbody>
         </table>
       `;
+      const syncHeaderChk = () => {
+        const hdr = $("#dupChkAll", wrap);
+        if (!hdr) return;
+        const recs = getVisibleRecords();
+        const checkedCount = recs.filter((r) => st.selectedIds.has(r.id)).length;
+        hdr.checked = recs.length > 0 && checkedCount === recs.length;
+        hdr.indeterminate = checkedCount > 0 && checkedCount < recs.length;
+      };
+      const chkAll = $("#dupChkAll", wrap);
+      if (chkAll) {
+        chkAll.onchange = (e) => {
+          const checked = e.target.checked;
+          const recs = getVisibleRecords();
+          recs.forEach((r) => (checked ? st.selectedIds.add(r.id) : st.selectedIds.delete(r.id)));
+          $$(".dup-chk", wrap).forEach((cb) => (cb.checked = checked));
+          syncHeaderChk();
+          updateBtn();
+        };
+      }
       $$(".dup-chk", wrap).forEach((cb) => {
         cb.onchange = () => {
           const id = Number(cb.dataset.id);
           if (cb.checked) st.selectedIds.add(id);
           else st.selectedIds.delete(id);
+          syncHeaderChk();
           updateBtn();
+        };
+      });
+      $$("[data-copy-code]", wrap).forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          App.copyText(btn.dataset.copyCode, "编码");
+        };
+      });
+      $$("[data-copy-name]", wrap).forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          App.copyText(btn.dataset.copyName, "文件名");
         };
       });
       $$(".keep-only-btn", wrap).forEach((btn) => {
@@ -787,6 +852,7 @@
           render();
         };
       });
+      syncHeaderChk();
       updateBtn();
     };
 
@@ -851,10 +917,32 @@
       };
     });
 
-    $("#dupCopyBtn").onclick = () => {
-      const codes = (st.data?.groups || []).map((g) => g.canonical_code);
-      App.copyText(App.formatCodes(codes, "lines"), "编码");
-    };
+    App.bindDropdown($("#dupCopyBtn"), $("#dupCopyMenu"));
+    $$("#dupCopyMenu [data-copy-fmt]").forEach((b) => {
+      b.onclick = () => {
+        $("#dupCopyMenu").classList.add("hidden");
+        const allRecs = getVisibleRecords();
+        const selRecs = allRecs.filter((r) => st.selectedIds.has(r.id));
+        const targetRecs = selRecs.length > 0 ? selRecs : allRecs;
+        const fmt = b.dataset.copyFmt;
+        if (fmt === "filenames") {
+          const names = [
+            ...new Set(
+              targetRecs
+                .map((r) => String(r.file_name || r.raw_text || "").trim())
+                .filter(Boolean)
+            ),
+          ];
+          App.copyText(names.join("\n"), "文件名");
+          return;
+        }
+        const codes =
+          selRecs.length > 0
+            ? selRecs.map((r) => r.canonical_code)
+            : (st.data?.groups || []).map((g) => g.canonical_code);
+        App.copyText(App.formatCodes(codes, fmt), "编码");
+      };
+    });
 
     $("#dupDeleteBtn").onclick = async () => {
       const ids = Array.from(st.selectedIds);

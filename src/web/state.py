@@ -1071,8 +1071,8 @@ class WebAppService:
         preview_id: str,
         *,
         include_multiparts: bool = True,
-        include_db_duplicates: bool = False,
-        include_batch_duplicates: bool = False,
+        include_db_duplicates: bool = True,
+        include_batch_duplicates: bool = True,
     ) -> dict[str, Any]:
         with self._lock:
             session = self._preview_sessions.get(preview_id)
