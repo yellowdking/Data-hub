@@ -7,11 +7,12 @@ fast search/filtering/sorting/statistics, duplicate grouping, and rolling
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .database_backup import (
     SCHEMA_VERSION,
@@ -43,6 +44,52 @@ _VALID_SORT_COLUMNS: Dict[str, str] = {
     "updated_at": "r.updated_at",
     "duplicate_count": "dup_cnt",
 }
+
+
+_RE_TREE_PREFIX = re.compile(r"^(?:[│|\s├└]+(?:[─━\-]+\s*|\s+)|[+\\]---+\s*)")
+_MEDIA_FILE_EXTS = frozenset(
+    {
+        ".mp4",
+        ".mkv",
+        ".avi",
+        ".wmv",
+        ".ts",
+        ".m2ts",
+        ".iso",
+        ".mov",
+        ".flv",
+        ".webm",
+        ".rmvb",
+        ".m4v",
+        ".mpg",
+        ".mpeg",
+        ".vob",
+        ".asf",
+    }
+)
+
+
+def _clean_legacy_filename(raw_name: str) -> str:
+    """Clean tree-drawing prefixes or pipe-delimited export rows into a plain filename."""
+    text = str(raw_name or "").strip()
+    if not text:
+        return ""
+
+    stripped = _RE_TREE_PREFIX.sub("", text).strip()
+    if stripped and "|" not in stripped:
+        return stripped.replace("\\", "/").split("/")[-1].strip()
+
+    if "|" in text:
+        for seg in text.split("|"):
+            cand = re.sub(r"^[\s│├└─━+\-]+", "", seg).strip()
+            if not cand:
+                continue
+            cand_base = cand.replace("\\", "/").split("/")[-1].strip()
+            dot_idx = cand_base.rfind(".")
+            if dot_idx > 0 and cand_base[dot_idx:].lower() in _MEDIA_FILE_EXTS:
+                return cand_base
+
+    return stripped.replace("\\", "/").split("/")[-1].strip()
 
 
 def _now_iso() -> str:
@@ -573,9 +620,8 @@ class DatabaseRepository(DatabaseBackupMixin):
             now = _now_iso()
             updates: list[tuple[str, str, int]] = []
             for row in rows:
-                raw_name = str(row["file_name"] or "").strip().replace("\\", "/")
-                base_name = raw_name.split("/")[-1].strip()
-                if not base_name:
+                base_name = _clean_legacy_filename(str(row["file_name"] or ""))
+                if not base_name or "|" in base_name:
                     continue
                 full_path = f"/{base_name}" if cleaned_dir == "/" else f"{cleaned_dir}/{base_name}"
                 updates.append((full_path, now, int(row["id"])))
@@ -591,11 +637,16 @@ class DatabaseRepository(DatabaseBackupMixin):
 
     def update_record_paths_and_sizes(
         self,
-        updates: Sequence[tuple[int, str, Optional[int]]],
+        updates: Sequence[
+            Union[
+                tuple[int, str, Optional[int]],
+                tuple[int, str, Optional[int], str, str],
+            ]
+        ],
         *,
         create_backup: Optional[bool] = None,
     ) -> int:
-        """Batch-update ``full_path`` (and optionally ``file_size``) for existing records."""
+        """Batch-update ``full_path`` (and optionally ``file_size``, ``file_name``, ``file_ext``)."""
         if not updates:
             return 0
         with self._lock:
@@ -608,8 +659,36 @@ class DatabaseRepository(DatabaseBackupMixin):
             updated = 0
             with conn:
                 cur = conn.cursor()
-                for record_id, full_path, file_size in updates:
-                    if file_size is not None and int(file_size) > 0:
+                for entry in updates:
+                    if len(entry) >= 5:
+                        record_id, full_path, file_size, file_name, file_ext = entry[:5]
+                    else:
+                        record_id, full_path, file_size = entry[:3]
+                        file_name, file_ext = "", ""
+
+                    clean_name = str(file_name or "").strip()
+                    clean_ext = str(file_ext or "").strip().lower()
+                    has_size = file_size is not None and int(file_size) > 0
+
+                    if clean_name and has_size:
+                        cur.execute(
+                            """
+                            UPDATE records
+                            SET full_path = ?, file_size = ?, file_name = ?, file_ext = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (str(full_path), int(file_size), clean_name, clean_ext, now, int(record_id)),
+                        )
+                    elif clean_name:
+                        cur.execute(
+                            """
+                            UPDATE records
+                            SET full_path = ?, file_name = ?, file_ext = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (str(full_path), clean_name, clean_ext, now, int(record_id)),
+                        )
+                    elif has_size:
                         cur.execute(
                             "UPDATE records SET full_path = ?, file_size = ?, updated_at = ? WHERE id = ?",
                             (str(full_path), int(file_size), now, int(record_id)),

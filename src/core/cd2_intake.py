@@ -24,7 +24,12 @@ from .cd2_client import (
     join_cd2_path,
     normalize_cd2_path,
 )
-from .database import DatabaseRepository, is_group_possible_multipart, normalize_part_key
+from .database import (
+    DatabaseRepository,
+    _clean_legacy_filename,
+    is_group_possible_multipart,
+    normalize_part_key,
+)
 from .io_utils import normalize_companion_extensions
 from .models import DataRecord, ImportBatch, ParseResult, ScannedItem, compute_tag_score
 from .normalizer import split_known_extension
@@ -337,14 +342,15 @@ def sync_library_once(
             by_code.setdefault(p.canonical_code, []).append(p)
 
     existing_records = db.get_all_records()
-    updates: list[tuple[int, str, Optional[int]]] = []
+    updates: list[tuple[int, str, Optional[int], str, str]] = []
     matched_paths: set[str] = set()
     matched_names: set[str] = set()
 
     for rec in existing_records:
         if rec.id is None:
             continue
-        rec_name = (rec.file_name or cd2_basename(rec.full_path) or rec.raw_text).strip().lower()
+        raw_rec_name = (rec.file_name or cd2_basename(rec.full_path) or rec.raw_text).strip()
+        rec_name = _clean_legacy_filename(raw_rec_name).lower()
         if rec_name:
             matched_names.add(rec_name)
         if rec.full_path:
@@ -357,20 +363,35 @@ def sync_library_once(
             candidates = by_code.get(rec.canonical_code, [])
             if len(candidates) == 1:
                 hit = candidates[0]
-            elif len(candidates) > 1 and rec.part:
-                part_matches = [
-                    c for c in candidates if normalize_part_key(c.part) == normalize_part_key(rec.part)
-                ]
-                if len(part_matches) == 1:
-                    hit = part_matches[0]
+            elif len(candidates) > 1:
+                if rec.part:
+                    part_matches = [
+                        c for c in candidates if normalize_part_key(c.part) == normalize_part_key(rec.part)
+                    ]
+                    if len(part_matches) == 1:
+                        hit = part_matches[0]
+                if hit is None and rec.raw_text:
+                    raw_low = rec.raw_text.lower()
+                    substr_matches = [
+                        c for c in candidates if c.file_name and c.file_name.lower() in raw_low
+                    ]
+                    if len(substr_matches) == 1:
+                        hit = substr_matches[0]
 
         if hit is not None:
             hit_path = normalize_cd2_path(hit.full_path)
+            hit_name = (hit.file_name or cd2_basename(hit_path)).strip()
+            hit_ext = hit.file_ext or split_known_extension(hit_name)[1]
             matched_paths.add(hit_path)
-            if (hit.file_name or "").strip().lower():
-                matched_names.add(hit.file_name.strip().lower())
-            if normalize_cd2_path(rec.full_path) != hit_path or (hit.file_size > 0 and rec.file_size != hit.file_size):
-                updates.append((rec.id, hit_path, hit.file_size))
+            if hit_name:
+                matched_names.add(hit_name.lower())
+            needs_update = (
+                normalize_cd2_path(rec.full_path) != hit_path
+                or (hit.file_size > 0 and rec.file_size != hit.file_size)
+                or (hit_name and rec.file_name != hit_name)
+            )
+            if needs_update:
+                updates.append((rec.id, hit_path, hit.file_size, hit_name, hit_ext))
 
     updated_count = db.update_record_paths_and_sizes(updates)
 
@@ -425,26 +446,41 @@ def resolve_library_record_cd2_path(
     if not norm_lib:
         return None, f"记录 #{rec.id} ({rec.canonical_code}) 缺少路径且未配置媒体库目录"
 
-    fname = (rec.file_name or "").strip()
-    if fname:
-        candidate = join_cd2_path(norm_lib, fname)
+    clean_fname = _clean_legacy_filename(rec.file_name)
+    if clean_fname and "|" not in clean_fname:
+        candidate = join_cd2_path(norm_lib, clean_fname)
         found = client.find_file(candidate)
         if found and not found.is_directory and found.full_path:
             if rec.id is not None:
-                db.update_record_paths_and_sizes([(rec.id, found.full_path, found.size)], create_backup=False)
+                found_ext = split_known_extension(found.name)[1]
+                db.update_record_paths_and_sizes(
+                    [(rec.id, found.full_path, found.size, found.name, found_ext)],
+                    create_backup=False,
+                )
             return found.full_path, None
 
     # Targeted search fallback (only for this single duplicate record)
-    query = fname or rec.canonical_code
-    if query:
+    queries: list[str] = []
+    if clean_fname and "|" not in clean_fname:
+        queries.append(clean_fname)
+    if rec.canonical_code and rec.canonical_code not in queries:
+        queries.append(rec.canonical_code)
+
+    for query in queries:
         hits = client.search_files(norm_lib, query, fuzzy=True, force_refresh=False)
-        if fname:
-            exact = [h for h in hits if h.name.lower() == fname.lower()]
+        if not hits:
+            continue
+        if clean_fname and "|" not in clean_fname:
+            exact = [h for h in hits if h.name.lower() == clean_fname.lower()]
             if len(exact) == 1:
                 if rec.id is not None:
-                    db.update_record_paths_and_sizes([(rec.id, exact[0].full_path, exact[0].size)], create_backup=False)
+                    ext = split_known_extension(exact[0].name)[1]
+                    db.update_record_paths_and_sizes(
+                        [(rec.id, exact[0].full_path, exact[0].size, exact[0].name, ext)],
+                        create_backup=False,
+                    )
                 return exact[0].full_path, None
-        if rec.canonical_code and hits:
+        if rec.canonical_code:
             code_hits: list[Cd2FileEntry] = []
             for h in hits:
                 parsed = parser.parse_line(h.name)
@@ -452,8 +488,9 @@ def resolve_library_record_cd2_path(
                     code_hits.append(h)
             if len(code_hits) == 1:
                 if rec.id is not None:
+                    ext = split_known_extension(code_hits[0].name)[1]
                     db.update_record_paths_and_sizes(
-                        [(rec.id, code_hits[0].full_path, code_hits[0].size)],
+                        [(rec.id, code_hits[0].full_path, code_hits[0].size, code_hits[0].name, ext)],
                         create_backup=False,
                     )
                 return code_hits[0].full_path, None

@@ -21,6 +21,7 @@ from src.core.cd2_client import (
 from src.core.cd2_intake import (
     execute_step_delete,
     execute_step_move,
+    resolve_library_record_cd2_path,
     scan_pending_folder,
     sync_library_once,
 )
@@ -447,3 +448,85 @@ def test_web_api_cd2_endpoints_and_manual_base_path(tmp_path: Path) -> None:
         assert "/static/cd2.js" in idx.text
         assert "theme-icon-moon" in idx.text
         assert client.get("/static/cd2.js").status_code == 200
+
+
+def test_legacy_polluted_filenames_sync_backfill_and_resolve(tmp_path: Path) -> None:
+    db = DatabaseRepository(tmp_path / "legacy.db")
+    parser = CodeParser(RuleRegistry())
+    library_dir = "/115open/embymedia/xjj"
+    try:
+        r_pipe = db.add_record(
+            DataRecord(
+                canonical_code="PPPE-459",
+                file_name="PPPE-459 | PPPE | 459 | 1 | | |-PPPE-459.mp4 | av_目录树.txt | txt",
+                raw_text="PPPE-459 | PPPE | 459 | 1 | | |-PPPE-459.mp4 | av_目录树.txt | txt",
+                full_path="",
+            )
+        )
+        r_tree = db.add_record(
+            DataRecord(
+                canonical_code="JUQ-358",
+                file_name="| |-JUQ-358.mp4",
+                raw_text="| |-JUQ-358.mp4",
+                full_path="",
+            )
+        )
+        r_search = db.add_record(
+            DataRecord(
+                canonical_code="ATID-637",
+                file_name="ATID-637 | ATID | 637 | invalid_no_ext | av_目录树.txt",
+                raw_text="ATID-637 | ATID | 637 | invalid_no_ext | av_目录树.txt",
+                full_path="",
+            )
+        )
+
+        # 1. sync_library_once repairs polluted file_name, file_ext, full_path, file_size
+        fake = FakeCd2Client(
+            {
+                library_dir: [
+                    Cd2FileEntry("1", "PPPE-459.mp4", f"{library_dir}/PPPE-459.mp4", 4_500_000_000),
+                    Cd2FileEntry("2", "JUQ-358.mp4", f"{library_dir}/JUQ-358.mp4", 3_200_000_000),
+                    Cd2FileEntry("3", "ATID-637.mkv", f"{library_dir}/ATID-637.mkv", 5_100_000_000),
+                ]
+            }
+        )
+        res = sync_library_once(fake, db, parser, library_dir=library_dir, import_missing=False)
+        assert res["updated_paths"] == 3
+        assert res["still_missing_paths"] == 0
+
+        rec1 = db.get_record(r_pipe.id)
+        rec2 = db.get_record(r_tree.id)
+        assert rec1 is not None and rec1.file_name == "PPPE-459.mp4" and rec1.file_ext == ".mp4"
+        assert rec1.full_path == f"{library_dir}/PPPE-459.mp4" and rec1.file_size == 4_500_000_000
+        assert rec2 is not None and rec2.file_name == "JUQ-358.mp4" and rec2.file_ext == ".mp4"
+        assert rec2.full_path == f"{library_dir}/JUQ-358.mp4" and rec2.file_size == 3_200_000_000
+
+        # 2. backfill_empty_paths cleans tree-prefixed and pipe-delimited rows
+        r_bf1 = db.add_record(DataRecord(canonical_code="ABW-108", file_name="| |-ABW-108.mp4", full_path=""))
+        r_bf2 = db.add_record(
+            DataRecord(
+                canonical_code="ABW-187",
+                file_name="ABW-187 | ABW | 187 | |-ABW-187.mp4 | tree.txt",
+                full_path="",
+            )
+        )
+        updated_bf = db.backfill_empty_paths(library_dir)
+        assert updated_bf == 2
+        assert db.get_record(r_bf1.id).full_path == f"{library_dir}/ABW-108.mp4"
+        assert db.get_record(r_bf2.id).full_path == f"{library_dir}/ABW-187.mp4"
+
+        # 3. resolve_library_record_cd2_path falls back to canonical_code search when file_name is polluted
+        r_fallback = db.add_record(
+            DataRecord(
+                canonical_code="ATID-637",
+                file_name="ATID-637 | ATID | 637 | no_media_here | txt",
+                full_path="",
+            )
+        )
+        resolved, err = resolve_library_record_cd2_path(fake, db, parser, r_fallback, library_dir)
+        assert err is None
+        assert resolved == f"{library_dir}/ATID-637.mkv"
+        assert (library_dir, "ATID-637") in fake.searched
+        assert db.get_record(r_fallback.id).file_name == "ATID-637.mkv"
+    finally:
+        db.close()
