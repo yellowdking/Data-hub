@@ -928,6 +928,7 @@
             auto_backup: $("#cfgAutoBak").checked,
           }),
         });
+        App.applyTheme($("#cfgTheme").value, { persistLocal: true, syncServer: false });
         await App.refreshBootstrap();
         toast("已保存", "success");
       };
@@ -1067,15 +1068,8 @@
       btn.onclick = () => App.switchView(btn.dataset.view);
     });
 
-    $("#themeToggleBtn").onclick = async () => {
-      const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-      const next = cur === "dark" ? "light" : "dark";
-      await api("/api/settings/config", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ theme: next }),
-      });
-      await App.refreshBootstrap();
+    $("#themeToggleBtn").onclick = () => {
+      App.toggleTheme();
     };
 
     $("#authPassword").onkeydown = (e) => {

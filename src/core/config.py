@@ -175,6 +175,11 @@ class AppConfig:
     db_display_names: Dict[str, str] = field(default_factory=dict)
     duplicates_view_mode: str = "flat"
     show_advanced_fields: bool = False
+    cd2_url: str = ""
+    cd2_token: str = ""
+    cd2_pending_dir: str = ""
+    cd2_library_dir: str = ""
+    cd2_library_synced_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize configuration to a plain JSON-compatible dictionary."""
@@ -263,6 +268,11 @@ class AppConfig:
             db_display_names=db_display_names,
             duplicates_view_mode=dup_mode,
             show_advanced_fields=_safe_bool(data.get("show_advanced_fields"), False),
+            cd2_url=_safe_str(data.get("cd2_url"), ""),
+            cd2_token=_safe_str(data.get("cd2_token"), ""),
+            cd2_pending_dir=_safe_str(data.get("cd2_pending_dir"), ""),
+            cd2_library_dir=_safe_str(data.get("cd2_library_dir"), ""),
+            cd2_library_synced_at=_safe_str(data.get("cd2_library_synced_at"), ""),
         )
 
 

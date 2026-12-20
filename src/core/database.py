@@ -525,6 +525,103 @@ class DatabaseRepository(DatabaseBackupMixin):
             ).fetchall()
             return {str(r[0]) for r in rows}
 
+    def count_missing_paths(self) -> int:
+        """Return the number of records in the active library with an empty ``full_path``."""
+        with self._lock:
+            conn = self._require_conn()
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM records WHERE TRIM(full_path) = ''"
+            ).fetchone()
+            return int(row["cnt"]) if row else 0
+
+    def get_all_records(self) -> List[DataRecord]:
+        """Return every record in the active library ordered by ``id ASC``."""
+        with self._lock:
+            conn = self._require_conn()
+            rows = conn.execute("SELECT * FROM records ORDER BY id ASC").fetchall()
+            return [self._row_to_record(r) for r in rows]
+
+    def backfill_empty_paths(
+        self,
+        base_dir: str,
+        *,
+        overwrite: bool = False,
+        create_backup: Optional[bool] = None,
+    ) -> int:
+        """Populate ``full_path`` for records using ``<base_dir>/<file_name>`` without remote scans."""
+        cleaned_dir = str(base_dir or "").strip().replace("\\", "/")
+        while "//" in cleaned_dir:
+            cleaned_dir = cleaned_dir.replace("//", "/")
+        if not cleaned_dir:
+            raise ValueError("基础路径不能为空")
+        if not cleaned_dir.startswith("/"):
+            cleaned_dir = "/" + cleaned_dir
+        if len(cleaned_dir) > 1:
+            cleaned_dir = cleaned_dir.rstrip("/")
+
+        with self._lock:
+            conn = self._require_conn()
+            where = "TRIM(file_name) != ''" if overwrite else "TRIM(full_path) = '' AND TRIM(file_name) != ''"
+            rows = conn.execute(f"SELECT id, file_name FROM records WHERE {where}").fetchall()
+            if not rows:
+                return 0
+
+            should_backup = self._auto_backup if create_backup is None else bool(create_backup)
+            if should_backup and not self.is_memory:
+                self.create_backup(reason="pre_backfill_paths")
+
+            now = _now_iso()
+            updates: list[tuple[str, str, int]] = []
+            for row in rows:
+                raw_name = str(row["file_name"] or "").strip().replace("\\", "/")
+                base_name = raw_name.split("/")[-1].strip()
+                if not base_name:
+                    continue
+                full_path = f"/{base_name}" if cleaned_dir == "/" else f"{cleaned_dir}/{base_name}"
+                updates.append((full_path, now, int(row["id"])))
+
+            if not updates:
+                return 0
+            with conn:
+                conn.executemany(
+                    "UPDATE records SET full_path = ?, updated_at = ? WHERE id = ?",
+                    updates,
+                )
+            return len(updates)
+
+    def update_record_paths_and_sizes(
+        self,
+        updates: Sequence[tuple[int, str, Optional[int]]],
+        *,
+        create_backup: Optional[bool] = None,
+    ) -> int:
+        """Batch-update ``full_path`` (and optionally ``file_size``) for existing records."""
+        if not updates:
+            return 0
+        with self._lock:
+            conn = self._require_conn()
+            should_backup = self._auto_backup if create_backup is None else bool(create_backup)
+            if should_backup and not self.is_memory:
+                self.create_backup(reason="pre_sync_paths")
+
+            now = _now_iso()
+            updated = 0
+            with conn:
+                cur = conn.cursor()
+                for record_id, full_path, file_size in updates:
+                    if file_size is not None and int(file_size) > 0:
+                        cur.execute(
+                            "UPDATE records SET full_path = ?, file_size = ?, updated_at = ? WHERE id = ?",
+                            (str(full_path), int(file_size), now, int(record_id)),
+                        )
+                    else:
+                        cur.execute(
+                            "UPDATE records SET full_path = ?, updated_at = ? WHERE id = ?",
+                            (str(full_path), now, int(record_id)),
+                        )
+                    updated += int(cur.rowcount)
+            return updated
+
     def update_record(self, record: DataRecord) -> bool:
         """Update mutable fields of an existing record by ``record.id``."""
         if record.id is None:

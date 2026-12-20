@@ -31,7 +31,21 @@
         includeMultiparts: true,
         includeDbDup: true,
         includeBatchDup: true,
+        basePath: "",
+        basePathTouched: false,
         lastBatch: null,
+      },
+      cd2: {
+        config: null,
+        configExpanded: true,
+        connStatus: null,
+        session: null,
+        tab: "duplicates",
+        forceRefresh: false,
+        deletePendingPaths: new Set(),
+        deleteLibraryIds: new Set(),
+        movePendingPaths: new Set(),
+        afterDeleteNotice: "",
       },
       compare: {
         mode: "db",
@@ -93,7 +107,35 @@
     if (v <= 0) return "-";
     if (v < 1024) return `${v} B`;
     if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
-    return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+    if (v < 1024 * 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  };
+
+  App.applyTheme = (theme, { persistLocal = true, syncServer = false } = {}) => {
+    const next = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", next);
+    document.documentElement.classList.toggle("dark", next === "dark");
+    if (persistLocal) {
+      try {
+        localStorage.setItem("theme", next);
+      } catch (_) {}
+    }
+    if (App.state.bootstrap?.config) {
+      App.state.bootstrap.config.theme = next;
+    }
+    if (syncServer) {
+      App.api("/api/settings/config", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ theme: next }),
+      }).catch(() => {});
+    }
+    return next;
+  };
+
+  App.toggleTheme = () => {
+    const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    return App.applyTheme(cur === "dark" ? "light" : "dark", { persistLocal: true, syncServer: true });
   };
 
   App.toast = (msg, type = "info") => {
@@ -180,12 +222,31 @@
   App.applyBootstrap = (data) => {
     App.state.bootstrap = data;
     const cfg = data.config || {};
-    document.documentElement.setAttribute("data-theme", cfg.theme === "dark" ? "dark" : "light");
+    let savedTheme = null;
+    try {
+      savedTheme = localStorage.getItem("theme");
+    } catch (_) {}
+    const effectiveTheme =
+      savedTheme === "dark" || savedTheme === "light"
+        ? savedTheme
+        : cfg.theme === "dark"
+          ? "dark"
+          : "light";
+    App.applyTheme(effectiveTheme, { persistLocal: false, syncServer: false });
     document.documentElement.setAttribute(
       "data-density",
       cfg.table_density === "compact" ? "compact" : "comfortable"
     );
     App.state.importState.ignoreCompanion = !!cfg.ignore_companion_files;
+    if (data.cd2) {
+      App.state.cd2.config = data.cd2;
+      if (!App.state.importState.basePathTouched && !App.state.importState.basePath && data.cd2.library_dir) {
+        App.state.importState.basePath = data.cd2.library_dir;
+      }
+      if (data.cd2.url && data.cd2.pending_dir && data.cd2.library_dir && App.state.cd2.session) {
+        App.state.cd2.configExpanded = false;
+      }
+    }
     if (cfg.duplicates_view_mode) {
       App.state.duplicates.viewMode = cfg.duplicates_view_mode;
     }
@@ -461,6 +522,7 @@
               <div class="form-grid">
                 <label>标准编码</label><input id="edCode" class="input" value="${App.esc(rec.canonical_code)}" />
                 <label>原始文件名</label><input id="edName" class="input" value="${App.esc(rec.file_name)}" />
+                <label>文件路径</label><input id="edPath" class="input" placeholder="/115open/embymedia/xjj/..." value="${App.esc(rec.full_path)}" />
                 <label>标签</label><input id="edTags" class="input" value="${App.esc(rec.tags_str)}" />
                 <label>分集</label><input id="edPart" class="input" value="${App.esc(rec.part)}" />
                 <label>备注</label><input id="edNote" class="input" value="${App.esc(rec.note)}" />
@@ -477,6 +539,7 @@
                     body: JSON.stringify({
                       canonical_code: $("#edCode").value,
                       file_name: $("#edName").value,
+                      full_path: $("#edPath").value,
                       tags: $("#edTags").value,
                       part: $("#edPart").value,
                       note: $("#edNote").value,
@@ -1007,6 +1070,7 @@
       </div>
 
       <div class="toolbar">
+        <input id="impBasePath" class="input" style="min-width:240px;flex:0 1 320px" placeholder="路径前缀（可选，如 /115open/embymedia/xjj）" value="${App.esc(st.basePath)}" />
         <label class="toolbar" style="gap:4px;cursor:pointer"><input id="impIgnoreComp" type="checkbox" ${st.ignoreCompanion ? "checked" : ""} /> <span>忽略伴随文件</span></label>
         <label class="toolbar" style="gap:4px;cursor:pointer"><input id="impIncMp" type="checkbox" ${st.includeMultiparts ? "checked" : ""} /> <span>包含分集</span></label>
         <label class="toolbar" style="gap:4px;cursor:pointer"><input id="impIncDbDup" type="checkbox" ${st.includeDbDup ? "checked" : ""} /> <span>包含库内重复</span></label>
@@ -1037,6 +1101,7 @@
       const fd = new FormData();
       for (const f of fileList) fd.append("files", f);
       fd.append("ignore_companion", String(st.ignoreCompanion));
+      if (st.basePath.trim()) fd.append("base_path", st.basePath.trim());
       try {
         st.preview = await App.api("/api/import/preview-files", { method: "POST", body: fd });
         st.tab = "new";
@@ -1076,6 +1141,7 @@
                 body: JSON.stringify({
                   text: $("#impPasteTxt").value,
                   ignore_companion: st.ignoreCompanion,
+                  base_path: st.basePath.trim(),
                 }),
               });
               App.closeModal();
@@ -1154,6 +1220,10 @@
         App.views.import();
       };
     }
+    $("#impBasePath").oninput = (e) => {
+      st.basePath = e.target.value;
+      st.basePathTouched = true;
+    };
     $("#impIgnoreComp").onchange = (e) => (st.ignoreCompanion = e.target.checked);
     $("#impIncMp").onchange = (e) => (st.includeMultiparts = e.target.checked);
     $("#impIncDbDup").onchange = (e) => (st.includeDbDup = e.target.checked);

@@ -16,6 +16,20 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+from src.core.cd2_client import (
+    Cd2Client,
+    Cd2Error,
+    cd2_parent_dir,
+    join_cd2_path,
+    normalize_cd2_path,
+)
+from src.core.cd2_intake import (
+    Cd2IntakeSession,
+    execute_step_delete,
+    execute_step_move,
+    scan_pending_folder,
+    sync_library_once,
+)
 from src.core.config import (
     APP_NAME,
     ConfigManager,
@@ -325,6 +339,8 @@ class WebAppService:
         self._preview_sessions: OrderedDict[str, PreviewSession] = OrderedDict()
         self._compare_sessions: OrderedDict[str, CompareSession] = OrderedDict()
         self._staged_tables: OrderedDict[str, StagedTableFile] = OrderedDict()
+        self._cd2_sessions: OrderedDict[str, Cd2IntakeSession] = OrderedDict()
+        self._cd2_client_factory: Callable[[str, str], Cd2Client] = lambda u, t: Cd2Client(u, t)
 
         self._tables: list[DataTable] = []
         self._tables_by_id: dict[str, DataTable] = {}
@@ -421,6 +437,7 @@ class WebAppService:
                     "duplicates_view_mode": cfg.duplicates_view_mode,
                     "show_advanced_fields": cfg.show_advanced_fields,
                 },
+                "cd2": self.get_cd2_config(),
                 "scan_roots": [str(p) for p in self.get_scan_roots()],
             }
 
@@ -748,6 +765,7 @@ class WebAppService:
         *,
         canonical_code: Optional[str] = None,
         file_name: Optional[str] = None,
+        full_path: Optional[str] = None,
         tags: Optional[list[str] | str] = None,
         part: Optional[str] = None,
         note: Optional[str] = None,
@@ -765,6 +783,9 @@ class WebAppService:
                 rec.number = number
             if file_name is not None:
                 rec.file_name = str(file_name).strip()
+            if full_path is not None:
+                raw_fp = str(full_path).strip()
+                rec.full_path = normalize_cd2_path(raw_fp) if raw_fp.startswith("/") else raw_fp
             if tags is not None:
                 if isinstance(tags, str):
                     rec.tags = [t.strip() for t in re.split(r"[,，;/|]+", tags) if t.strip()]
@@ -957,11 +978,25 @@ class WebAppService:
         self._store_bounded(self._preview_sessions, sid, session)
         return self._build_preview_response(session)
 
+    @staticmethod
+    def _apply_base_path(scanned: Sequence[Any], base_path: str) -> None:
+        norm_base = normalize_cd2_path(base_path)
+        if not norm_base:
+            return
+        for item in scanned:
+            existing = str(getattr(item, "full_path", "") or "").strip()
+            if existing.startswith("/"):
+                continue
+            fname = str(getattr(item, "file_name", "") or getattr(item, "raw_text", "")).strip()
+            if fname:
+                item.full_path = join_cd2_path(norm_base, fname)
+
     def preview_files(
         self,
         file_paths: Sequence[Path],
         *,
         ignore_companion: Optional[bool] = None,
+        base_path: str = "",
     ) -> dict[str, Any]:
         if not file_paths:
             raise ValueError("请先选择需要导入的文件")
@@ -970,6 +1005,7 @@ class WebAppService:
             scanned = []
             for fp in file_paths:
                 scanned.extend(scan_document_file(fp, companion_extensions=comp_exts))
+            self._apply_base_path(scanned, base_path)
             src_name = file_paths[0].name if len(file_paths) == 1 else f"{file_paths[0].name} 等 {len(file_paths)} 个文件"
             src_type = Path(file_paths[0]).suffix.lstrip(".").lower() or "txt"
             return self._create_preview_session(
@@ -985,6 +1021,7 @@ class WebAppService:
         *,
         source_name: str = "粘贴文本",
         ignore_companion: Optional[bool] = None,
+        base_path: str = "",
     ) -> dict[str, Any]:
         if not str(text or "").strip():
             raise ValueError("输入文本不能为空")
@@ -996,6 +1033,7 @@ class WebAppService:
                 source_type="paste",
                 companion_extensions=comp_exts,
             )
+            self._apply_base_path(scanned, base_path)
             return self._create_preview_session(
                 scanned,
                 source_name=source_name or "粘贴文本",
@@ -1965,3 +2003,290 @@ class WebAppService:
                 "bootstrap": self.get_bootstrap_state(),
                 "backups": self.list_backups(),
             }
+
+    # ------------------------------------------------------------------
+    # CloudDrive2 Staged Intake (网盘入库)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _mask_token(token: str) -> str:
+        t = str(token or "").strip()
+        if not t:
+            return ""
+        if len(t) <= 8:
+            return "*" * len(t)
+        return f"{t[:4]}...{t[-4:]}"
+
+    def _effective_cd2_credentials(
+        self,
+        url: Optional[str] = None,
+        token: Optional[str] = None,
+    ) -> tuple[str, str]:
+        cfg = self.config_manager.config
+        eff_url = (
+            str(url).strip()
+            if url is not None and str(url).strip()
+            else (cfg.cd2_url or os.environ.get("CD2_URL", "").strip())
+        )
+        eff_token = (
+            str(token).strip()
+            if token is not None and str(token).strip()
+            else (cfg.cd2_token or os.environ.get("CD2_TOKEN", "").strip())
+        )
+        return eff_url, eff_token
+
+    def get_cd2_config(self) -> dict[str, Any]:
+        with self._lock:
+            cfg = self.config_manager.config
+            env_url = os.environ.get("CD2_URL", "").strip()
+            env_token = os.environ.get("CD2_TOKEN", "").strip()
+            eff_url = cfg.cd2_url or env_url
+            eff_token = cfg.cd2_token or env_token
+            stats = self.db.get_stats()
+            return {
+                "url": eff_url,
+                "has_token": bool(eff_token),
+                "token_hint": self._mask_token(eff_token),
+                "pending_dir": cfg.cd2_pending_dir,
+                "library_dir": cfg.cd2_library_dir,
+                "library_synced_at": cfg.cd2_library_synced_at,
+                "missing_path_count": self.db.count_missing_paths(),
+                "total_records": stats.total_records,
+                "token_from_env": bool(not cfg.cd2_token and env_token),
+            }
+
+    def update_cd2_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            cfg = self.config_manager.config
+            if "url" in payload:
+                cfg.cd2_url = str(payload.get("url") or "").strip()
+            if payload.get("clear_token"):
+                cfg.cd2_token = ""
+            elif "token" in payload:
+                tok = str(payload.get("token") or "").strip()
+                if tok:
+                    cfg.cd2_token = tok
+            if "pending_dir" in payload:
+                raw_p = str(payload.get("pending_dir") or "").strip()
+                cfg.cd2_pending_dir = normalize_cd2_path(raw_p) if raw_p else ""
+            if "library_dir" in payload:
+                raw_l = str(payload.get("library_dir") or "").strip()
+                cfg.cd2_library_dir = normalize_cd2_path(raw_l) if raw_l else ""
+            self.config_manager.save()
+            return self.get_cd2_config()
+
+    def test_cd2_connection(
+        self,
+        *,
+        url: Optional[str] = None,
+        token: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            eff_url, eff_token = self._effective_cd2_credentials(url=url, token=token)
+        with self._cd2_client_factory(eff_url, eff_token) as client:
+            return client.test_connection().to_dict()
+
+    def cd2_browse_dirs(
+        self,
+        path: str = "/",
+        *,
+        url: Optional[str] = None,
+        token: Optional[str] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            eff_url, eff_token = self._effective_cd2_credentials(url=url, token=token)
+        norm = normalize_cd2_path(path) or "/"
+        with self._cd2_client_factory(eff_url, eff_token) as client:
+            entries = client.list_files(norm, force_refresh=False, recursive=False, include_dirs=True)
+        dirs = [
+            {"name": e.name, "path": e.full_path}
+            for e in entries
+            if e.is_directory and e.full_path
+        ]
+        file_count = sum(1 for e in entries if not e.is_directory)
+        parent = "" if norm == "/" else cd2_parent_dir(norm)
+        return {
+            "current": norm,
+            "parent": parent,
+            "dirs": dirs,
+            "file_count": file_count,
+        }
+
+    def cd2_backfill_paths(
+        self,
+        *,
+        base_dir: Optional[str] = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            eff_dir = normalize_cd2_path(
+                base_dir if base_dir is not None and str(base_dir).strip() else self.config_manager.config.cd2_library_dir
+            )
+            if not eff_dir:
+                raise ValueError("请先填写媒体库文件夹路径")
+            updated = self.db.backfill_empty_paths(eff_dir, overwrite=overwrite)
+            return {
+                "updated": updated,
+                "base_dir": eff_dir,
+                "cd2": self.get_cd2_config(),
+            }
+
+    def cd2_sync_library_once(
+        self,
+        *,
+        library_dir: Optional[str] = None,
+        import_missing: bool = False,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            eff_url, eff_token = self._effective_cd2_credentials()
+            eff_lib = normalize_cd2_path(
+                library_dir if library_dir is not None and str(library_dir).strip() else self.config_manager.config.cd2_library_dir
+            )
+            comp_exts = self._effective_companion_exts(None)
+        if not eff_lib:
+            raise Cd2Error("请先配置媒体库文件夹路径")
+
+        with self._cd2_client_factory(eff_url, eff_token) as client:
+            with self._lock:
+                res = sync_library_once(
+                    client,
+                    self.db,
+                    self.parser,
+                    library_dir=eff_lib,
+                    companion_extensions=comp_exts,
+                    import_missing=import_missing,
+                    force_refresh=force_refresh,
+                )
+                self.config_manager.config.cd2_library_dir = eff_lib
+                self.config_manager.config.cd2_library_synced_at = res["synced_at"]
+                self.config_manager.save()
+                res["cd2"] = self.get_cd2_config()
+                res["stats"] = self.get_bootstrap_state()["stats"]
+                return res
+
+    def cd2_scan_pending(
+        self,
+        *,
+        pending_dir: Optional[str] = None,
+        library_dir: Optional[str] = None,
+        force_refresh: bool = False,
+        recursive: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            eff_url, eff_token = self._effective_cd2_credentials()
+            eff_pending = normalize_cd2_path(
+                pending_dir if pending_dir is not None and str(pending_dir).strip() else self.config_manager.config.cd2_pending_dir
+            )
+            eff_lib = normalize_cd2_path(
+                library_dir if library_dir is not None and str(library_dir).strip() else self.config_manager.config.cd2_library_dir
+            )
+            comp_exts = self._effective_companion_exts(None)
+            db_path = self.db.db_path
+        if not eff_pending:
+            raise Cd2Error("请先配置待入库文件夹路径")
+
+        sid = uuid.uuid4().hex[:16]
+        with self._cd2_client_factory(eff_url, eff_token) as client:
+            session = scan_pending_folder(
+                client,
+                self.parser,
+                session_id=sid,
+                db_path=db_path,
+                pending_dir=eff_pending,
+                library_dir=eff_lib,
+                companion_extensions=comp_exts,
+                force_refresh=force_refresh,
+                recursive=recursive,
+            )
+
+        with self._lock:
+            self._store_bounded(self._cd2_sessions, sid, session)
+            payload = session.build_view_payload(self.db)
+            payload["cd2"] = self.get_cd2_config()
+            return payload
+
+    def _require_cd2_session(self, session_id: Optional[str] = None) -> Cd2IntakeSession:
+        if session_id:
+            session = self._cd2_sessions.get(session_id)
+            if session is None:
+                raise ValueError("当前扫描会话已失效，请重新扫描待入库目录")
+            return session
+        if not self._cd2_sessions:
+            raise ValueError("尚未扫描待入库目录")
+        return next(reversed(self._cd2_sessions.values()))
+
+    def cd2_get_session(self, session_id: Optional[str] = None) -> dict[str, Any]:
+        with self._lock:
+            if not self._cd2_sessions:
+                return {"session": None, "cd2": self.get_cd2_config()}
+            session = self._require_cd2_session(session_id)
+            if session.db_path != self.db.db_path:
+                return {"session": None, "cd2": self.get_cd2_config()}
+            payload = session.build_view_payload(self.db)
+            payload["cd2"] = self.get_cd2_config()
+            return {"session": payload, "cd2": payload["cd2"]}
+
+    def cd2_execute_delete(
+        self,
+        *,
+        session_id: str,
+        pending_paths: Sequence[str],
+        library_record_ids: Sequence[int],
+    ) -> dict[str, Any]:
+        with self._lock:
+            session = self._require_cd2_session(session_id)
+            if session.db_path != self.db.db_path:
+                raise ValueError("当前数据库已切换，请重新扫描待入库目录")
+            eff_url, eff_token = self._effective_cd2_credentials()
+            eff_lib = session.library_dir or self.config_manager.config.cd2_library_dir
+
+        with self._cd2_client_factory(eff_url, eff_token) as client:
+            with self._lock:
+                res = execute_step_delete(
+                    client,
+                    self.db,
+                    self.parser,
+                    pending_paths=pending_paths,
+                    library_record_ids=library_record_ids,
+                    library_dir=eff_lib,
+                )
+                session.remove_pending_paths(res["deleted_pending_paths"])
+                res["session"] = session.build_view_payload(self.db)
+                res["cd2"] = self.get_cd2_config()
+                res["stats"] = self.get_bootstrap_state()["stats"]
+                return res
+
+    def cd2_execute_move(
+        self,
+        *,
+        session_id: str,
+        pending_paths: Sequence[str],
+        conflict_policy: str = "skip",
+    ) -> dict[str, Any]:
+        with self._lock:
+            session = self._require_cd2_session(session_id)
+            if session.db_path != self.db.db_path:
+                raise ValueError("当前数据库已切换，请重新扫描待入库目录")
+            eff_url, eff_token = self._effective_cd2_credentials()
+            eff_lib = session.library_dir or self.config_manager.config.cd2_library_dir
+            wanted = {normalize_cd2_path(p) for p in pending_paths if normalize_cd2_path(p)}
+            items_to_move = [it for it in session.pending_items if it.full_path in wanted]
+
+        if not items_to_move:
+            raise ValueError("请先勾选需要移入媒体库的待入库文件")
+
+        with self._cd2_client_factory(eff_url, eff_token) as client:
+            with self._lock:
+                res = execute_step_move(
+                    client,
+                    self.db,
+                    items_to_move=items_to_move,
+                    library_dir=eff_lib,
+                    conflict_policy=conflict_policy,
+                )
+                session.remove_pending_paths(res["moved_paths"])
+                res["session"] = session.build_view_payload(self.db)
+                res["cd2"] = self.get_cd2_config()
+                res["stats"] = self.get_bootstrap_state()["stats"]
+                return res

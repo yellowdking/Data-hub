@@ -4,7 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Data Hub</title>
-  <link rel="stylesheet" href="/static/app.css?v=2" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("theme");
+        var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var theme = saved === "dark" || saved === "light" ? saved : (prefersDark ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.classList.toggle("dark", theme === "dark");
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/app.css?v=3" />
 </head>
 <body>
   <div id="authGate" class="auth-gate hidden">
@@ -62,6 +73,9 @@
 
       <div class="nav-section">工具</div>
       <nav class="nav-group">
+        <button class="nav-item" data-view="cd2">
+          <span class="nav-label">网盘入库</span>
+        </button>
         <button class="nav-item" data-view="compare">
           <span class="nav-label">查重对比</span>
         </button>
@@ -79,10 +93,17 @@
       </nav>
 
       <div class="sidebar-footer">
-        <span id="appVersionBadge" class="pill pill-muted">v1.0.0</span>
+        <span id="appVersionBadge" class="pill pill-muted">v1.1.0</span>
         <div class="footer-actions">
           <button id="logoutBtn" class="icon-btn hidden" title="退出">退出</button>
-          <button id="themeToggleBtn" class="icon-btn" title="切换主题" type="button">◑</button>
+          <button id="themeToggleBtn" class="theme-toggle-btn" aria-label="切换主题" title="切换主题" type="button">
+            <svg class="theme-icon-moon" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z"/>
+            </svg>
+            <svg class="theme-icon-sun" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+              <path fill-rule="evenodd" clip-rule="evenodd" d="M10 2a1 1 0 011 1v1a1 1 0 11-2 0V3a1 1 0 011-1zm4 8a4 4 0 11-8 0 4 4 0 018 0zm-.464 4.95l.707.707a1 1 0 001.414-1.414l-.707-.707a1 1 0 00-1.414 1.414zm2.12-10.607a1 1 0 010 1.414l-.706.707a1 1 0 11-1.414-1.414l.707-.707a1 1 0 011.414 0zM17 11a1 1 0 100-2h-1a1 1 0 100 2h1zm-7 4a1 1 0 011 1v1a1 1 0 11-2 0v-1a1 1 0 011-1zM5.05 6.464A1 1 0 106.465 5.05l-.708-.707a1 1 0 00-1.414 1.414l.707.707zm1.414 8.486l-.707.707a1 1 0 01-1.414-1.414l.707-.707a1 1 0 011.414 1.414zM4 11a1 1 0 100-2H3a1 1 0 000 2h1z"/>
+            </svg>
+          </button>
         </div>
       </div>
     </aside>
@@ -114,7 +135,8 @@
 
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/app.js?v=2"></script>
-  <script src="/static/views.js?v=2"></script>
+  <script src="/static/app.js?v=3"></script>
+  <script src="/static/cd2.js?v=3"></script>
+  <script src="/static/views.js?v=3"></script>
 </body>
 </html>

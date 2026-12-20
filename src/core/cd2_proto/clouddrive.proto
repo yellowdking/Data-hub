@@ -1,0 +1,113 @@
+syntax = "proto3";
+
+package clouddrive;
+
+import "google/protobuf/empty.proto";
+
+// Minimal subset of official CloudDrive2 clouddrive.proto (v1.2.0)
+// containing only the RPCs and message fields used by Data Hub.
+
+service CloudDriveFileSrv {
+  rpc GetSystemInfo(google.protobuf.Empty) returns (CloudDriveSystemInfo) {}
+  rpc GetApiTokenInfo(StringValue) returns (TokenInfo) {}
+  rpc GetSubFiles(ListSubFileRequest) returns (stream SubFilesReply) {}
+  rpc GetSearchResults(SearchRequest) returns (stream SubFilesReply) {}
+  rpc FindFileByPath(FindFileByPathRequest) returns (CloudDriveFile) {}
+  rpc MoveFile(MoveFileRequest) returns (FileOperationResult) {}
+  rpc DeleteFiles(MultiFileRequest) returns (FileOperationResult) {}
+}
+
+message StringValue {
+  string value = 1;
+}
+
+message CloudDriveSystemInfo {
+  bool IsLogin = 1;
+  string UserName = 2;
+  bool SystemReady = 3;
+  optional string SystemMessage = 4;
+  optional bool hasError = 5;
+}
+
+message TokenPermissions {
+  bool allow_list = 1;
+  bool allow_search = 2;
+  bool allow_list_local = 3;
+  bool allow_create_folder = 4;
+  bool allow_create_file = 5;
+  bool allow_write = 6;
+  bool allow_read = 7;
+  bool allow_rename = 8;
+  bool allow_move = 9;
+  bool allow_copy = 10;
+  bool allow_delete = 11;
+  bool allow_delete_permanently = 12;
+}
+
+message TokenInfo {
+  string token = 1;
+  string rootDir = 2;
+  TokenPermissions permissions = 3;
+  optional uint64 expires_in = 4;
+  string friendly_name = 5;
+}
+
+message ListSubFileRequest {
+  string path = 1;
+  bool forceRefresh = 2;
+  optional bool checkExpires = 3;
+}
+
+message SearchRequest {
+  string path = 1;
+  string searchFor = 2;
+  bool forceRefresh = 3;
+  bool fuzzyMatch = 4;
+}
+
+message FindFileByPathRequest {
+  string parentPath = 1;
+  string path = 2;
+}
+
+message CloudDriveFile {
+  string id = 1;
+  string name = 2;
+  string fullPathName = 3;
+  int64 size = 4;
+  enum FileType {
+    Directory = 0;
+    File = 1;
+    Other = 2;
+  }
+  FileType fileType = 5;
+  bool isDirectory = 30;
+  bool isRoot = 31;
+}
+
+message SubFilesReply {
+  repeated CloudDriveFile subFiles = 1;
+}
+
+message MultiFileRequest {
+  repeated string path = 1;
+}
+
+message MoveFileRequest {
+  enum ConflictPolicy {
+    Overwrite = 0;
+    Rename = 1;
+    Skip = 2;
+  }
+  repeated string theFilePaths = 1;
+  string destPath = 2;
+  optional ConflictPolicy conflictPolicy = 3;
+  optional bool moveAcrossClouds = 4;
+  optional bool handleConflictRecursively = 5;
+}
+
+message FileOperationResult {
+  bool success = 1;
+  string errorMessage = 2;
+  repeated string resultFilePaths = 3;
+}

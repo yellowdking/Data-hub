@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from src.core.cd2_client import Cd2Error
 from src.core.database import DatabaseError
 from src.core.exporter import ExportError
 from src.web.state import WebAppService, safe_filename
@@ -102,6 +103,7 @@ class RenameDbRequest(BaseModel):
 class RecordUpdateRequest(BaseModel):
     canonical_code: Optional[str] = None
     file_name: Optional[str] = None
+    full_path: Optional[str] = None
     tags: Optional[list[str] | str] = None
     part: Optional[str] = None
     note: Optional[str] = None
@@ -115,6 +117,7 @@ class PreviewTextRequest(BaseModel):
     text: str
     source_name: str = "粘贴文本"
     ignore_companion: Optional[bool] = None
+    base_path: str = ""
 
 
 class PreviewFolderRequest(BaseModel):
@@ -183,6 +186,49 @@ class RestoreBackupRequest(BaseModel):
     backup_name: str
 
 
+class Cd2ConfigRequest(BaseModel):
+    url: Optional[str] = None
+    token: Optional[str] = None
+    clear_token: bool = False
+    pending_dir: Optional[str] = None
+    library_dir: Optional[str] = None
+
+
+class Cd2TestRequest(BaseModel):
+    url: Optional[str] = None
+    token: Optional[str] = None
+
+
+class Cd2BackfillPathsRequest(BaseModel):
+    base_dir: Optional[str] = None
+    overwrite: bool = False
+
+
+class Cd2SyncLibraryRequest(BaseModel):
+    library_dir: Optional[str] = None
+    import_missing: bool = False
+    force_refresh: bool = False
+
+
+class Cd2ScanPendingRequest(BaseModel):
+    pending_dir: Optional[str] = None
+    library_dir: Optional[str] = None
+    force_refresh: bool = False
+    recursive: bool = False
+
+
+class Cd2DeleteRequest(BaseModel):
+    session_id: str
+    pending_paths: list[str] = Field(default_factory=list)
+    library_record_ids: list[int] = Field(default_factory=list)
+
+
+class Cd2MoveRequest(BaseModel):
+    session_id: str
+    pending_paths: list[str] = Field(default_factory=list)
+    conflict_policy: str = "skip"
+
+
 def create_app(
     *,
     data_dir: Optional[str | Path] = None,
@@ -217,7 +263,7 @@ def create_app(
                 return JSONResponse({"detail": "未登录"}, status_code=401)
         try:
             return await call_next(request)
-        except (ValueError, DatabaseError, ExportError, FileNotFoundError, NotADirectoryError) as exc:
+        except (ValueError, DatabaseError, ExportError, Cd2Error, FileNotFoundError, NotADirectoryError) as exc:
             return JSONResponse({"detail": str(exc)}, status_code=400)
         except InterruptedError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=499)
@@ -370,6 +416,7 @@ def create_app(
             record_id,
             canonical_code=payload.canonical_code,
             file_name=payload.file_name,
+            full_path=payload.full_path,
             tags=payload.tags,
             part=payload.part,
             note=payload.note,
@@ -437,11 +484,16 @@ def create_app(
     async def preview_import_files(
         files: list[UploadFile] = File(...),
         ignore_companion: Optional[bool] = Form(None),
+        base_path: str = Form(""),
     ) -> dict[str, Any]:
         tmp_dir = service.create_temp_dir("imp_files_")
         try:
             saved = await _save_uploads(files, tmp_dir)
-            return service.preview_files(saved, ignore_companion=ignore_companion)
+            return service.preview_files(
+                saved,
+                ignore_companion=ignore_companion,
+                base_path=base_path,
+            )
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -451,6 +503,7 @@ def create_app(
             payload.text,
             source_name=payload.source_name,
             ignore_companion=payload.ignore_companion,
+            base_path=payload.base_path,
         )
 
     @app.post("/api/import/preview-folder")
@@ -755,5 +808,69 @@ def create_app(
     @app.post("/api/settings/backups/restore")
     def restore_backup(payload: RestoreBackupRequest) -> dict[str, Any]:
         return service.restore_backup(payload.backup_name)
+
+    # ------------------------------------------------------------------
+    # CloudDrive2 Staged Intake
+    # ------------------------------------------------------------------
+
+    @app.get("/api/cd2/config")
+    def get_cd2_config() -> dict[str, Any]:
+        return service.get_cd2_config()
+
+    @app.patch("/api/cd2/config")
+    def update_cd2_config(payload: Cd2ConfigRequest) -> dict[str, Any]:
+        return service.update_cd2_config(payload.model_dump(exclude_unset=True))
+
+    @app.post("/api/cd2/test")
+    def test_cd2_connection(payload: Cd2TestRequest) -> dict[str, Any]:
+        return service.test_cd2_connection(url=payload.url, token=payload.token)
+
+    @app.get("/api/cd2/browse")
+    def browse_cd2_dirs(path: str = "/") -> dict[str, Any]:
+        return service.cd2_browse_dirs(path=path)
+
+    @app.post("/api/cd2/backfill-paths")
+    def backfill_cd2_paths(payload: Cd2BackfillPathsRequest) -> dict[str, Any]:
+        return service.cd2_backfill_paths(
+            base_dir=payload.base_dir,
+            overwrite=payload.overwrite,
+        )
+
+    @app.post("/api/cd2/sync-library")
+    def sync_cd2_library(payload: Cd2SyncLibraryRequest) -> dict[str, Any]:
+        return service.cd2_sync_library_once(
+            library_dir=payload.library_dir,
+            import_missing=payload.import_missing,
+            force_refresh=payload.force_refresh,
+        )
+
+    @app.get("/api/cd2/session")
+    def get_cd2_session(session_id: Optional[str] = None) -> dict[str, Any]:
+        return service.cd2_get_session(session_id=session_id)
+
+    @app.post("/api/cd2/scan-pending")
+    def scan_cd2_pending(payload: Cd2ScanPendingRequest) -> dict[str, Any]:
+        return service.cd2_scan_pending(
+            pending_dir=payload.pending_dir,
+            library_dir=payload.library_dir,
+            force_refresh=payload.force_refresh,
+            recursive=payload.recursive,
+        )
+
+    @app.post("/api/cd2/delete")
+    def delete_cd2_files(payload: Cd2DeleteRequest) -> dict[str, Any]:
+        return service.cd2_execute_delete(
+            session_id=payload.session_id,
+            pending_paths=payload.pending_paths,
+            library_record_ids=payload.library_record_ids,
+        )
+
+    @app.post("/api/cd2/move")
+    def move_cd2_files(payload: Cd2MoveRequest) -> dict[str, Any]:
+        return service.cd2_execute_move(
+            session_id=payload.session_id,
+            pending_paths=payload.pending_paths,
+            conflict_policy=payload.conflict_policy,
+        )
 
     return app
