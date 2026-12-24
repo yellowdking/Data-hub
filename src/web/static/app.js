@@ -323,7 +323,24 @@
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       $$(".dropdown-menu").forEach((m) => m !== menu && m.classList.add("hidden"));
-      menu.classList.toggle("hidden");
+      const willOpen = menu.classList.contains("hidden");
+      menu.classList.toggle("hidden", !willOpen);
+      if (!willOpen) return;
+
+      const wrapRect = $(".main-wrap")?.getBoundingClientRect();
+      const boundLeft = wrapRect ? wrapRect.left : 0;
+      const boundRight = wrapRect ? wrapRect.right : window.innerWidth;
+      const btnRect = btn.getBoundingClientRect();
+      const menuW = menu.offsetWidth || 160;
+
+      const preferLeft = menu.classList.contains("align-left");
+      if (preferLeft) {
+        if (btnRect.left + menuW > boundRight - 8 && btnRect.right - menuW >= boundLeft + 8) {
+          menu.classList.remove("align-left");
+        }
+      } else if (btnRect.right - menuW < boundLeft + 8 && btnRect.left + menuW <= boundRight - 8) {
+        menu.classList.add("align-left");
+      }
     });
   };
 

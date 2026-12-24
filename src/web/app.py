@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -26,6 +27,7 @@ from src.web.state import WebAppService, safe_filename
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 _SESSION_COOKIE = "data_hub_session"
 _AUTH_TOKEN_TTL_OK = "ok"
+logger = logging.getLogger(__name__)
 
 
 def _make_session_token(password: str, secret_key: str) -> str:
@@ -264,8 +266,10 @@ def create_app(
         try:
             return await call_next(request)
         except (ValueError, DatabaseError, ExportError, Cd2Error, FileNotFoundError, NotADirectoryError) as exc:
+            logger.warning("%s %s -> 400: %s", request.method, path, exc)
             return JSONResponse({"detail": str(exc)}, status_code=400)
         except InterruptedError as exc:
+            logger.warning("%s %s -> 499: %s", request.method, path, exc)
             return JSONResponse({"detail": str(exc)}, status_code=499)
 
     if STATIC_DIR.is_dir():

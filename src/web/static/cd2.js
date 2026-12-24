@@ -253,7 +253,7 @@
           <div class="toolbar">
             <div class="dropdown">
               <button id="cd2SmartBtn" class="btn btn-sm" type="button">批量预选 ▾</button>
-              <div id="cd2SmartMenu" class="dropdown-menu hidden">
+              <div id="cd2SmartMenu" class="dropdown-menu align-left hidden">
                 <button class="menu-item" type="button" data-cd2-strat="best_tag">保留高画质/字幕</button>
                 <button class="menu-item" type="button" data-cd2-strat="largest">保留较大文件</button>
                 <button class="menu-item" type="button" data-cd2-strat="delete_pending">全部删待入库</button>

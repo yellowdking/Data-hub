@@ -3,12 +3,31 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 from typing import Optional, Sequence
 
 import uvicorn
 
 from src.web.app import create_app
+
+
+class _HealthCheckAccessFilter(logging.Filter):
+    """Suppress routine 200 OK Docker health-check entries from uvicorn access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = getattr(record, "args", None)
+        if isinstance(args, tuple) and len(args) >= 5:
+            try:
+                if str(args[1]) == "GET" and str(args[2]) == "/api/health" and int(args[4]) == 200:
+                    return False
+            except (TypeError, ValueError):
+                pass
+        try:
+            msg = record.getMessage()
+        except Exception:
+            return True
+        return not ('"GET /api/health ' in msg and (" 200" in msg))
 
 
 def _default_port() -> int:
@@ -47,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    logging.getLogger("uvicorn.access").addFilter(_HealthCheckAccessFilter())
     app = create_app(data_dir=args.data_dir or None)
     uvicorn.run(app, host=args.host, port=int(args.port), log_level="info")
     return 0

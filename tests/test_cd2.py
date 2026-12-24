@@ -447,7 +447,10 @@ def test_web_api_cd2_endpoints_and_manual_base_path(tmp_path: Path) -> None:
         assert idx.status_code == 200
         assert "/static/cd2.js" in idx.text
         assert "theme-icon-moon" in idx.text
-        assert client.get("/static/cd2.js").status_code == 200
+        assert 'rel="icon"' in idx.text
+        cd2_js = client.get("/static/cd2.js")
+        assert cd2_js.status_code == 200
+        assert "dropdown-menu align-left" in cd2_js.text
 
 
 def test_legacy_polluted_filenames_sync_backfill_and_resolve(tmp_path: Path) -> None:
