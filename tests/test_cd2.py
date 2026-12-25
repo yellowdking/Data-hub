@@ -377,7 +377,7 @@ def test_web_api_cd2_endpoints_and_manual_base_path(tmp_path: Path) -> None:
         assert commit.status_code == 200
         assert commit.json()["added_count"] == 2
 
-        # 2. Save CD2 config & verify token is masked (never returned raw)
+        # 2. Save CloudDrive2 config & verify both url and token are hidden (never returned raw or hinted)
         secret_tok = "11111111-2222-3333-4444-555555555555"
         cfg_resp = client.patch(
             "/api/cd2/config",
@@ -390,9 +390,22 @@ def test_web_api_cd2_endpoints_and_manual_base_path(tmp_path: Path) -> None:
         )
         assert cfg_resp.status_code == 200
         cfg_data = cfg_resp.json()
+        assert cfg_data["has_url"] is True
         assert cfg_data["has_token"] is True
+        assert "url" not in cfg_data
+        assert "token_hint" not in cfg_data
+        assert "127.0.0.1" not in str(cfg_data)
         assert secret_tok not in str(cfg_data)
-        assert cfg_data["token_hint"] == "1111...5555"
+        assert "1111" not in str(cfg_data)
+
+        # Updating paths with empty url/token preserves saved credentials
+        cfg_resp2 = client.patch(
+            "/api/cd2/config",
+            json={"pending_dir": pending_dir, "url": "", "token": ""},
+        )
+        assert cfg_resp2.status_code == 200
+        assert cfg_resp2.json()["has_url"] is True
+        assert cfg_resp2.json()["has_token"] is True
 
         # 3. Test connection & browse
         test_resp = client.post("/api/cd2/test", json={})
@@ -451,6 +464,8 @@ def test_web_api_cd2_endpoints_and_manual_base_path(tmp_path: Path) -> None:
         cd2_js = client.get("/static/cd2.js")
         assert cd2_js.status_code == 200
         assert "dropdown-menu align-left" in cd2_js.text
+        assert "CloudDrive2 地址" in cd2_js.text
+        assert "CD2 地址" not in cd2_js.text
 
 
 def test_legacy_polluted_filenames_sync_backfill_and_resolve(tmp_path: Path) -> None:

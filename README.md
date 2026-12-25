@@ -3,7 +3,7 @@
 [![CI & Docker Publish](https://github.com/yellowdking/Data-hub/actions/workflows/ci-release.yml/badge.svg)](https://github.com/yellowdking/Data-hub/actions/workflows/ci-release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-轻量级 Docker 数据查重与多表处理服务，支持 Word (`.docx`) / Excel (`.xlsx`, `.xlsm`) / CSV / TSV / TXT / 目录树及挂载目录扫描，提供多库管理、重复项清理、双列表覆盖率对比、多表工作台与多格式报表导出。
+轻量级 Docker 数据查重与 CloudDrive2 网盘入库服务，支持 Word (`.docx`) / Excel (`.xlsx`, `.xlsm`) / CSV / TSV / TXT / 目录树导入，提供多库管理、重复项清理、双列表覆盖率对比与多格式报表导出。
 
 ## Docker 部署
 
@@ -51,7 +51,6 @@ docker compose pull && docker compose up -d
 - **批量导入**：多格式文件拖放上传、文本粘贴、路径前缀自动补全、四分类预览及未识别项人工修正。
 - **网盘入库**：对接 CloudDrive2 API，仅扫描待入库目录比对总库，分步选择保留版本并删除对应网盘文件，支持一次性同步/补全媒体库路径与一键移入入库。
 - **查重对比**：快速比对当前总库（支持一键入库）与 A/B 双列表覆盖率对比（支持智能编码与精确行双模式及 5 工作表 Excel 导出）。
-- **多表处理**：Excel 多工作表与 Word 多表格导入、单表去重、跨表/表内查重、纵向去重合并、横向关联及写回总库。
 - **规则设置**：解析实时测试、自定义正则规则、浅色/深色主题、表格密度与 `.bak` 备份恢复。
 
 ## 本地开发与测试

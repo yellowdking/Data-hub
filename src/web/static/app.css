@@ -713,53 +713,6 @@ tr:hover .copy-inline {
   gap: 12px;
 }
 
-.studio-layout {
-  display: grid;
-  grid-template-columns: 260px 1fr;
-  gap: 12px;
-  flex: 1;
-  min-height: 0;
-}
-
-.studio-left {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-}
-
-.studio-right {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  min-height: 0;
-}
-
-.table-list {
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.table-list-item {
-  padding: 8px 10px;
-  border: 1px solid var(--border-default);
-  border-radius: 7px;
-  background: var(--bg-surface);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.table-list-item.active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .progress-track {
   height: 8px;
   background: var(--bg-surface-alt);
@@ -1096,7 +1049,7 @@ html[data-theme="dark"] .theme-toggle-btn .theme-icon-sun {
   .sidebar.open {
     transform: translateX(0);
   }
-  .split-2, .studio-layout, .cd2-config-grid, .cd2-compare-grid {
+  .split-2, .cd2-config-grid, .cd2-compare-grid {
     grid-template-columns: 1fr;
   }
   .cd2-side + .cd2-side {

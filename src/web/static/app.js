@@ -65,18 +65,6 @@
         abFilesA: [],
         abFilesB: [],
       },
-      tables: {
-        list: [],
-        activeId: null,
-        subTab: "preview",
-        previewSearch: "",
-        previewPage: 1,
-        previewData: null,
-        dedupResult: null,
-        dedupTab: "cross",
-        mergeResult: null,
-        mergeTab: "result",
-      },
       settings: {
         tab: "tester",
         rules: [],
@@ -243,7 +231,7 @@
       if (!App.state.importState.basePathTouched && !App.state.importState.basePath && data.cd2.library_dir) {
         App.state.importState.basePath = data.cd2.library_dir;
       }
-      if (data.cd2.url && data.cd2.pending_dir && data.cd2.library_dir && App.state.cd2.session) {
+      if (data.cd2.has_url && data.cd2.pending_dir && data.cd2.library_dir && App.state.cd2.session) {
         App.state.cd2.configExpanded = false;
       }
     }

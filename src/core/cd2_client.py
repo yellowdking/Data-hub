@@ -121,14 +121,14 @@ def parse_cd2_target(raw_url: str) -> tuple[str, bool]:
     """
     text = str(raw_url or "").strip()
     if not text:
-        raise Cd2Error("请先填写 CD2 服务地址")
+        raise Cd2Error("请先填写 CloudDrive2 服务地址")
 
     use_tls = False
     if "://" in text:
         parsed = urlparse(text)
         scheme = (parsed.scheme or "http").lower()
         if scheme not in ("http", "https", "grpc", "grpcs"):
-            raise Cd2Error(f"不支持的 CD2 协议：{scheme}")
+            raise Cd2Error(f"不支持的 CloudDrive2 协议：{scheme}")
         use_tls = scheme in ("https", "grpcs")
         host = parsed.hostname or ""
         port = parsed.port or (443 if use_tls else _DEFAULT_CD2_PORT)
@@ -138,7 +138,7 @@ def parse_cd2_target(raw_url: str) -> tuple[str, bool]:
         port = parsed.port or _DEFAULT_CD2_PORT
 
     if not host:
-        raise Cd2Error(f"无效的 CD2 服务地址：{text}")
+        raise Cd2Error(f"无效的 CloudDrive2 服务地址：{text}")
     if ":" in host and not host.startswith("["):
         return f"[{host}]:{port}", use_tls
     return f"{host}:{port}", use_tls
@@ -148,16 +148,16 @@ def _translate_rpc_error(exc: grpc.RpcError, action: str) -> Cd2Error:
     code = exc.code()
     details = (exc.details() or "").strip()
     if code == grpc.StatusCode.UNAUTHENTICATED:
-        return Cd2Error(f"CD2 认证失败（Token 无效或已过期）：{details}" if details else "CD2 认证失败（Token 无效或已过期）")
+        return Cd2Error(f"CloudDrive2 认证失败（Token 无效或已过期）：{details}" if details else "CloudDrive2 认证失败（Token 无效或已过期）")
     if code == grpc.StatusCode.PERMISSION_DENIED:
-        return Cd2Error(f"CD2 权限不足（请检查 Token 权限）：{details}" if details else "CD2 权限不足（请检查 Token 权限）")
+        return Cd2Error(f"CloudDrive2 权限不足（请检查 Token 权限）：{details}" if details else "CloudDrive2 权限不足（请检查 Token 权限）")
     if code == grpc.StatusCode.NOT_FOUND:
-        return Cd2Error(f"CD2 路径不存在：{details}" if details else "CD2 路径不存在")
+        return Cd2Error(f"CloudDrive2 路径不存在：{details}" if details else "CloudDrive2 路径不存在")
     if code == grpc.StatusCode.DEADLINE_EXCEEDED:
-        return Cd2Error(f"CD2 {action}超时，请检查网络或服务状态")
+        return Cd2Error(f"CloudDrive2 {action}超时，请检查网络或服务状态")
     if code == grpc.StatusCode.UNAVAILABLE:
-        return Cd2Error(f"无法连接到 CD2 服务：{details}" if details else "无法连接到 CD2 服务")
-    return Cd2Error(f"CD2 {action}失败 ({code.name})：{details}" if details else f"CD2 {action}失败 ({code.name})")
+        return Cd2Error(f"无法连接到 CloudDrive2 服务：{details}" if details else "无法连接到 CloudDrive2 服务")
+    return Cd2Error(f"CloudDrive2 {action}失败 ({code.name})：{details}" if details else f"CloudDrive2 {action}失败 ({code.name})")
 
 
 def _entry_from_proto(item: clouddrive_pb2.CloudDriveFile, parent_hint: str = "") -> Cd2FileEntry:
@@ -300,7 +300,7 @@ class Cd2Client:
         """
         root = normalize_cd2_path(folder_path)
         if not root:
-            raise Cd2Error("CD2 目录路径不能为空")
+            raise Cd2Error("CloudDrive2 目录路径不能为空")
 
         results: list[Cd2FileEntry] = []
         seen_paths: set[str] = set()
@@ -439,7 +439,7 @@ class Cd2Client:
                 reported = [normalize_cd2_path(p) for p in res.resultFilePaths if normalize_cd2_path(p)]
                 deleted.extend(reported if reported else batch)
             else:
-                msg = (res.errorMessage or "").strip() or "CD2 返回删除失败"
+                msg = (res.errorMessage or "").strip() or "CloudDrive2 返回删除失败"
                 errors.append(msg)
                 if res.resultFilePaths:
                     deleted.extend(
@@ -506,7 +506,7 @@ class Cd2Client:
             if res.success:
                 moved.extend(batch)
             else:
-                msg = (res.errorMessage or "").strip() or "CD2 返回移动失败"
+                msg = (res.errorMessage or "").strip() or "CloudDrive2 返回移动失败"
                 errors.append(msg)
                 if res.resultFilePaths:
                     # resultFilePaths may contain destination paths or source paths

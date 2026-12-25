@@ -289,53 +289,14 @@ def test_compare_db_and_ab(web_env):
     assert "DDD-004" in r_txt.text
 
 
-def test_tables_studio_and_settings(web_env):
+def test_settings_and_removed_tables_studio(web_env):
     client: TestClient = web_env["client"]
 
-    # Multi-sheet xlsx inspect + staged upload
-    wb = openpyxl.Workbook()
-    ws1 = wb.active
-    ws1.title = "S1"
-    ws1.append(["编码", "标题"])
-    ws1.append(["TBL-001", "Item 1"])
-    ws1.append(["TBL-002", "Item 2"])
-    ws2 = wb.create_sheet("S2")
-    ws2.append(["编码", "备注"])
-    ws2.append(["TBL-002", "Note 2"])
-    ws2.append(["TBL-003", "Note 3"])
-    buf = io.BytesIO()
-    wb.save(buf)
-
-    r_ins = client.post(
-        "/api/tables/inspect",
-        files={"file": ("multi.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-    )
-    assert r_ins.status_code == 200
-    ins = r_ins.json()
-    assert ins["needs_options"] is True
-    assert ins["sheets"] == ["S1", "S2"]
-
-    r_load = client.post(
-        "/api/tables/upload",
-        json={"token": ins["token"], "sheet_names": ["S1", "S2"], "has_header": True},
-    )
-    assert r_load.status_code == 200
-    assert len(r_load.json()["tables"]) == 2
-
-    # Cross-table dedup & merge & import to DB
-    r_td = client.post("/api/tables/dedup", json={"mode": "smart_code"})
-    assert r_td.status_code == 200
-    assert r_td.json()["summary"]["cross_group_count"] == 1
-    assert client.get("/api/tables/dedup/export", params={"fmt": "xlsx"}).status_code == 200
-
-    r_tm = client.post("/api/tables/merge", json={"mode": "union_dedup", "keep_strategy": "coalesce"})
-    assert r_tm.status_code == 200
-    assert r_tm.json()["stats"]["output_rows"] == 3
-    assert client.get("/api/tables/merge/export", params={"fmt": "docx"}).status_code == 200
-
-    r_imp = client.post("/api/tables/merge/import-db", json={"skip_existing": True})
-    assert r_imp.status_code == 200
-    assert r_imp.json()["added"] == 3
+    # Multi-table studio UI and routes have been removed
+    assert client.get("/api/tables").status_code == 404
+    idx_html = client.get("/").text
+    assert 'data-view="tables"' not in idx_html
+    assert "多表处理" not in idx_html
 
     # Settings: parse test, custom rule CRUD, backups
     r_pt = client.post("/api/settings/test-parse", json={"text": "CUSTOM-8888"})

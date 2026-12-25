@@ -150,36 +150,6 @@ class DuplicateCleanupRequest(BaseModel):
     delete_ids: list[int] = Field(default_factory=list)
 
 
-class StagedTableLoadRequest(BaseModel):
-    token: str
-    sheet_names: Optional[list[str]] = None
-    table_indices: Optional[list[int]] = None
-    has_header: bool = True
-    header_row: int = 0
-    include_paragraphs_as_table: bool = False
-
-
-class TableUpdateRequest(BaseModel):
-    name: Optional[str] = None
-    rename_column: Optional[dict[str, str]] = None
-    drop_columns: Optional[list[str]] = None
-    move: Optional[str] = None
-
-
-class SingleTableDedupRequest(BaseModel):
-    mode: str = "smart_code"
-    key_columns: list[str] = Field(default_factory=list)
-    keep_strategy: str = "first"
-    ignore_case: bool = True
-    strip_whitespace: bool = True
-    ignore_punctuation: bool = False
-
-
-class MergedImportRequest(BaseModel):
-    code_column: Optional[str] = None
-    skip_existing: bool = True
-
-
 class ParseTestRequest(BaseModel):
     text: str = ""
 
@@ -190,6 +160,7 @@ class RestoreBackupRequest(BaseModel):
 
 class Cd2ConfigRequest(BaseModel):
     url: Optional[str] = None
+    clear_url: bool = False
     token: Optional[str] = None
     clear_token: bool = False
     pending_dir: Optional[str] = None
@@ -640,134 +611,6 @@ def create_app(
             fname = f"duplicates.{ext}"
             dest = tmp_dir / fname
             service.export_duplicates(ext, dest, include_multipart=include_multipart, search=search)
-            return _file_response_with_cleanup(dest, fname, tmp_dir)
-        except Exception:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            raise
-
-    # ------------------------------------------------------------------
-    # Multi-Table Studio
-    # ------------------------------------------------------------------
-
-    @app.get("/api/tables")
-    def list_tables() -> dict[str, Any]:
-        return service.list_tables()
-
-    @app.post("/api/tables/inspect")
-    async def inspect_table(file: UploadFile = File(...)) -> dict[str, Any]:
-        tmp_dir = service.create_temp_dir("tbl_ins_")
-        try:
-            saved = await _save_uploads([file], tmp_dir)
-            if not saved:
-                raise ValueError("请选择表格文件")
-            return service.inspect_table_file(saved[0], file.filename or saved[0].name)
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    @app.post("/api/tables/upload")
-    async def upload_tables(
-        request: Request,
-        files: list[UploadFile] = File(default=[]),
-    ) -> dict[str, Any]:
-        ctype = request.headers.get("content-type", "")
-        if "application/json" in ctype:
-            raw = await request.json()
-            req = StagedTableLoadRequest.model_validate(raw)
-            return service.load_staged_table(
-                req.token,
-                sheet_names=req.sheet_names,
-                table_indices=req.table_indices,
-                has_header=req.has_header,
-                header_row=req.header_row,
-                include_paragraphs_as_table=req.include_paragraphs_as_table,
-            )
-        tmp_dir = service.create_temp_dir("tbl_up_")
-        try:
-            saved = await _save_uploads(files, tmp_dir)
-            if not saved:
-                raise ValueError("请选择需要加载的表格文件")
-            return service.load_files_as_tables(saved)
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    @app.post("/api/tables/load-db")
-    def load_db_as_table() -> dict[str, Any]:
-        return service.load_db_as_table()
-
-    @app.get("/api/tables/{table_id}")
-    def get_table(table_id: str, search: str = "", page: int = 1, page_size: int = 100) -> dict[str, Any]:
-        return service.get_table_rows(table_id, search=search, page=page, page_size=page_size)
-
-    @app.patch("/api/tables/{table_id}")
-    def update_table(table_id: str, payload: TableUpdateRequest) -> dict[str, Any]:
-        return service.update_table(
-            table_id,
-            name=payload.name,
-            rename_column=payload.rename_column,
-            drop_columns=payload.drop_columns,
-            move=payload.move,
-        )
-
-    @app.post("/api/tables/{table_id}/dedup-single")
-    def dedup_single_table(table_id: str, payload: SingleTableDedupRequest) -> dict[str, Any]:
-        return service.dedup_single_table(
-            table_id,
-            mode=payload.mode,
-            key_columns=payload.key_columns,
-            keep_strategy=payload.keep_strategy,
-            ignore_case=payload.ignore_case,
-            strip_whitespace=payload.strip_whitespace,
-            ignore_punctuation=payload.ignore_punctuation,
-        )
-
-    @app.delete("/api/tables/{table_id}")
-    def delete_table(table_id: str) -> dict[str, Any]:
-        return service.delete_table(table_id)
-
-    @app.post("/api/tables/clear")
-    def clear_tables() -> dict[str, Any]:
-        return service.clear_tables()
-
-    @app.post("/api/tables/dedup")
-    def run_tables_dedup(payload: dict[str, Any]) -> dict[str, Any]:
-        return service.run_tables_dedup(payload)
-
-    @app.get("/api/tables/dedup/export")
-    def export_tables_dedup(fmt: str = "xlsx") -> FileResponse:
-        ext = fmt.strip().lower()
-        if ext not in ("xlsx", "docx"):
-            raise ValueError(f"不支持的导出格式：{fmt}")
-        tmp_dir = service.create_temp_dir("exp_td_")
-        try:
-            fname = f"tables_dedup.{ext}"
-            dest = tmp_dir / fname
-            service.export_tables_dedup(ext, dest)
-            return _file_response_with_cleanup(dest, fname, tmp_dir)
-        except Exception:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            raise
-
-    @app.post("/api/tables/merge")
-    def run_tables_merge(payload: dict[str, Any]) -> dict[str, Any]:
-        return service.run_tables_merge(payload)
-
-    @app.post("/api/tables/merge/import-db")
-    def import_merged_to_db(payload: MergedImportRequest) -> dict[str, Any]:
-        return service.import_merged_table_to_db(
-            code_column=payload.code_column,
-            skip_existing=payload.skip_existing,
-        )
-
-    @app.get("/api/tables/merge/export")
-    def export_tables_merge(fmt: str = "xlsx", column_index: int = 0) -> FileResponse:
-        ext = fmt.strip().lower()
-        if ext not in ("xlsx", "docx", "csv", "txt"):
-            raise ValueError(f"不支持的导出格式：{fmt}")
-        tmp_dir = service.create_temp_dir("exp_tm_")
-        try:
-            fname = f"tables_merged.{ext}"
-            dest = tmp_dir / fname
-            service.export_tables_merge(ext, dest, column_index=column_index)
             return _file_response_with_cleanup(dest, fname, tmp_dir)
         except Exception:
             shutil.rmtree(tmp_dir, ignore_errors=True)

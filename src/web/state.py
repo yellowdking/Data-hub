@@ -49,12 +49,6 @@ from src.core.dedup import (
     preview_import,
     commit_preview,
 )
-from src.core.doc_reader import (
-    list_excel_sheets,
-    list_word_tables_info,
-    load_tables_from_file,
-    read_database_as_table,
-)
 from src.core.exporter import (
     ExportError,
     export_checklist_csv,
@@ -78,29 +72,6 @@ from src.core.models import (
 from src.core.parser import CodeParser
 from src.core.rules import RuleRegistry
 from src.core.scanner import scan_document_file, scan_folder, scan_text
-from src.core.table_data import (
-    DataTable,
-    TableDedupConfig,
-    TableDedupReport,
-    TableMergeConfig,
-    TableMergeResult,
-    TableRowRef,
-)
-from src.core.table_engine import (
-    KEEP_STRATEGY_FIRST,
-    MERGE_MODE_UNION_DEDUP,
-    import_table_to_database,
-    merge_tables,
-    run_multi_table_dedup,
-)
-from src.core.table_exporter import (
-    export_dedup_report_excel,
-    export_dedup_report_word,
-    export_table_csv,
-    export_table_excel,
-    export_table_txt,
-    export_table_word,
-)
 
 _FALLBACK_VERSION = "1.0.0"
 _MAX_SESSIONS = 16
@@ -250,33 +221,6 @@ def _serialize_rule(rule: CustomRule) -> dict[str, Any]:
     return rule.to_dict()
 
 
-def _serialize_table_summary(tbl: DataTable) -> dict[str, Any]:
-    return {
-        "table_id": tbl.table_id,
-        "name": tbl.name,
-        "headers": list(tbl.headers),
-        "row_count": tbl.row_count,
-        "col_count": tbl.col_count,
-        "source_type": tbl.source_type,
-        "sheet_name": tbl.sheet_name,
-        "created_at": tbl.created_at,
-    }
-
-
-def _serialize_row_ref(ref: TableRowRef) -> dict[str, Any]:
-    return {
-        "table_id": ref.table_id,
-        "table_name": ref.table_name,
-        "row_index": ref.row_index,
-        "key_value": ref.key_value,
-        "parsed_code": ref.parsed_code,
-        "tags": ref.tags,
-        "part": ref.part,
-        "headers": list(ref.headers),
-        "row_data": list(ref.row_data),
-    }
-
-
 @dataclass
 class PreviewSession:
     preview_id: str
@@ -293,15 +237,6 @@ class PreviewSession:
 class CompareSession:
     compare_id: str
     result: CompareResult
-
-
-@dataclass
-class StagedTableFile:
-    token: str
-    dir_path: Path
-    file_path: Path
-    file_name: str
-    ext: str
 
 
 class WebAppService:
@@ -338,14 +273,8 @@ class WebAppService:
 
         self._preview_sessions: OrderedDict[str, PreviewSession] = OrderedDict()
         self._compare_sessions: OrderedDict[str, CompareSession] = OrderedDict()
-        self._staged_tables: OrderedDict[str, StagedTableFile] = OrderedDict()
         self._cd2_sessions: OrderedDict[str, Cd2IntakeSession] = OrderedDict()
         self._cd2_client_factory: Callable[[str, str], Cd2Client] = lambda u, t: Cd2Client(u, t)
-
-        self._tables: list[DataTable] = []
-        self._tables_by_id: dict[str, DataTable] = {}
-        self._last_dedup_report: Optional[TableDedupReport] = None
-        self._last_merge_result: Optional[TableMergeResult] = None
 
     @staticmethod
     def _resolve_data_dir(data_dir: Optional[str | Path]) -> Path:
@@ -395,9 +324,7 @@ class WebAppService:
             store.move_to_end(key)
         store[key] = value
         while len(store) > _MAX_SESSIONS:
-            _, evicted = store.popitem(last=False)
-            if isinstance(evicted, StagedTableFile):
-                shutil.rmtree(evicted.dir_path, ignore_errors=True)
+            store.popitem(last=False)
 
     # ------------------------------------------------------------------
     # Bootstrap & Configuration
@@ -1514,374 +1441,6 @@ class WebAppService:
             raise ValueError(f"不支持的导出格式：{fmt}")
 
     # ------------------------------------------------------------------
-    # Multi-Table Studio (多表工作台)
-    # ------------------------------------------------------------------
-
-    def list_tables(self) -> dict[str, Any]:
-        with self._lock:
-            return {
-                "tables": [_serialize_table_summary(t) for t in self._tables],
-                "has_dedup_report": self._last_dedup_report is not None,
-                "has_merge_result": self._last_merge_result is not None,
-            }
-
-    def _add_tables(self, new_tables: Sequence[DataTable]) -> list[dict[str, Any]]:
-        added: list[dict[str, Any]] = []
-        for tbl in new_tables:
-            self._tables.append(tbl)
-            self._tables_by_id[tbl.table_id] = tbl
-            added.append(_serialize_table_summary(tbl))
-        return added
-
-    def inspect_table_file(self, src_path: Path, original_name: str) -> dict[str, Any]:
-        with self._lock:
-            ext = Path(original_name).suffix.lower()
-            needs_options = False
-            sheets: list[str] = []
-            word_tables: list[dict[str, Any]] = []
-            if ext in {".xlsx", ".xlsm"}:
-                sheets = list_excel_sheets(src_path)
-                needs_options = len(sheets) > 1
-            elif ext == ".docx":
-                word_tables = list_word_tables_info(src_path)
-                needs_options = len(word_tables) > 1 or len(word_tables) == 0
-
-            if not needs_options:
-                tables = load_tables_from_file(src_path, parser_engine=self.parser)
-                added = self._add_tables(tables)
-                return {"needs_options": False, "added": added, "tables": self.list_tables()["tables"]}
-
-            token = uuid.uuid4().hex[:14]
-            stage_dir = self.create_temp_dir("tbl_")
-            staged_path = stage_dir / safe_filename(original_name, "table" + ext)
-            shutil.copy2(src_path, staged_path)
-            self._store_bounded(
-                self._staged_tables,
-                token,
-                StagedTableFile(
-                    token=token,
-                    dir_path=stage_dir,
-                    file_path=staged_path,
-                    file_name=original_name,
-                    ext=ext,
-                ),
-            )
-            return {
-                "needs_options": True,
-                "token": token,
-                "file_name": original_name,
-                "ext": ext,
-                "sheets": sheets,
-                "word_tables": word_tables,
-            }
-
-    def load_staged_table(
-        self,
-        token: str,
-        *,
-        sheet_names: Optional[list[str]] = None,
-        table_indices: Optional[list[int]] = None,
-        has_header: bool = True,
-        header_row: int = 0,
-        include_paragraphs_as_table: bool = False,
-    ) -> dict[str, Any]:
-        with self._lock:
-            staged = self._staged_tables.pop(token, None)
-            if staged is None or not staged.file_path.is_file():
-                raise ValueError("待导入的表格文件已过期，请重新上传")
-            try:
-                tables = load_tables_from_file(
-                    staged.file_path,
-                    sheet_names=sheet_names or None,
-                    has_header=has_header,
-                    header_row=max(0, int(header_row)),
-                    include_paragraphs_as_table=include_paragraphs_as_table,
-                    table_indices=table_indices or None,
-                    parser_engine=self.parser,
-                )
-                added = self._add_tables(tables)
-                return {"added": added, "tables": self.list_tables()["tables"]}
-            finally:
-                shutil.rmtree(staged.dir_path, ignore_errors=True)
-
-    def load_files_as_tables(self, file_paths: Sequence[Path]) -> dict[str, Any]:
-        with self._lock:
-            added_all: list[dict[str, Any]] = []
-            for fp in file_paths:
-                tables = load_tables_from_file(fp, parser_engine=self.parser)
-                added_all.extend(self._add_tables(tables))
-            return {"added": added_all, "tables": self.list_tables()["tables"]}
-
-    def load_db_as_table(self) -> dict[str, Any]:
-        with self._lock:
-            name = self.config_manager.get_db_display_name(self.db.db_path)
-            tbl = read_database_as_table(self.db, name=f"总库 - {name}")
-            added = self._add_tables([tbl])
-            return {"added": added, "tables": self.list_tables()["tables"]}
-
-    def _require_table(self, table_id: str) -> DataTable:
-        tbl = self._tables_by_id.get(table_id)
-        if tbl is None:
-            raise ValueError(f"未找到表格：{table_id}")
-        return tbl
-
-    def get_table_rows(
-        self,
-        table_id: str,
-        *,
-        search: str = "",
-        page: int = 1,
-        page_size: int = 100,
-    ) -> dict[str, Any]:
-        with self._lock:
-            tbl = self._require_table(table_id)
-            q = (search or "").strip().lower()
-            if q:
-                filtered = [
-                    (idx + 1, row)
-                    for idx, row in enumerate(tbl.rows)
-                    if any(q in str(cell).lower() for cell in row)
-                ]
-            else:
-                filtered = [(idx + 1, row) for idx, row in enumerate(tbl.rows)]
-
-            eff_size = max(10, min(500, int(page_size)))
-            total_matching = len(filtered)
-            total_pages = max(1, (total_matching + eff_size - 1) // eff_size)
-            eff_page = max(1, min(int(page), total_pages))
-            start = (eff_page - 1) * eff_size
-            slice_rows = filtered[start : start + eff_size]
-            return {
-                "table": _serialize_table_summary(tbl),
-                "rows": [{"row_index": r_idx, "cells": list(r)} for r_idx, r in slice_rows],
-                "total_matching": total_matching,
-                "page": eff_page,
-                "page_size": eff_size,
-                "total_pages": total_pages,
-            }
-
-    def update_table(
-        self,
-        table_id: str,
-        *,
-        name: Optional[str] = None,
-        rename_column: Optional[dict[str, str]] = None,
-        drop_columns: Optional[list[str]] = None,
-        move: Optional[str] = None,
-    ) -> dict[str, Any]:
-        with self._lock:
-            tbl = self._require_table(table_id)
-            if name is not None and str(name).strip():
-                tbl.rename(str(name).strip())
-            if rename_column:
-                old_col = str(rename_column.get("old", "")).strip()
-                new_col = str(rename_column.get("new", "")).strip()
-                idx = tbl.get_column_index(old_col)
-                if idx < 0:
-                    raise ValueError(f"未找到列名：{old_col}")
-                if not new_col:
-                    raise ValueError("新列名不能为空")
-                if new_col != old_col and new_col in tbl.headers:
-                    raise ValueError(f"列名已存在：{new_col}")
-                tbl.headers[idx] = new_col
-            if drop_columns:
-                drop_set = set(drop_columns)
-                keep_indices = [i for i, h in enumerate(tbl.headers) if h not in drop_set]
-                if not keep_indices:
-                    raise ValueError("至少保留一列")
-                tbl.headers = [tbl.headers[i] for i in keep_indices]
-                tbl.rows = [[row[i] if i < len(row) else "" for i in keep_indices] for row in tbl.rows]
-            if move in ("up", "down"):
-                idx = next((i for i, t in enumerate(self._tables) if t.table_id == table_id), -1)
-                if idx >= 0:
-                    if move == "up" and idx > 0:
-                        self._tables[idx - 1], self._tables[idx] = self._tables[idx], self._tables[idx - 1]
-                    elif move == "down" and idx < len(self._tables) - 1:
-                        self._tables[idx + 1], self._tables[idx] = self._tables[idx], self._tables[idx + 1]
-            return {"table": _serialize_table_summary(tbl), "tables": self.list_tables()["tables"]}
-
-    def dedup_single_table(
-        self,
-        table_id: str,
-        *,
-        mode: str = "smart_code",
-        key_columns: Optional[list[str]] = None,
-        keep_strategy: str = KEEP_STRATEGY_FIRST,
-        ignore_case: bool = True,
-        strip_whitespace: bool = True,
-        ignore_punctuation: bool = False,
-    ) -> dict[str, Any]:
-        with self._lock:
-            tbl = self._require_table(table_id)
-            cfg = TableMergeConfig(
-                mode=MERGE_MODE_UNION_DEDUP,
-                dedup_mode=mode,
-                key_columns={tbl.table_id: list(key_columns)} if key_columns else {},
-                keep_strategy=keep_strategy,
-                add_source_column=False,
-                ignore_case=ignore_case,
-                strip_whitespace=strip_whitespace,
-                ignore_punctuation=ignore_punctuation,
-            )
-            res = merge_tables([tbl], config=cfg, parser_engine=self.parser)
-            cleaned = res.merged_table
-            cleaned.rename(f"{tbl.name} (去重)")
-            added = self._add_tables([cleaned])
-            return {
-                "stats": res.stats,
-                "table": added[0],
-                "tables": self.list_tables()["tables"],
-            }
-
-    def delete_table(self, table_id: str) -> dict[str, Any]:
-        with self._lock:
-            if table_id not in self._tables_by_id:
-                raise ValueError(f"未找到表格：{table_id}")
-            self._tables_by_id.pop(table_id, None)
-            self._tables = [t for t in self._tables if t.table_id != table_id]
-            return self.list_tables()
-
-    def clear_tables(self) -> dict[str, Any]:
-        with self._lock:
-            self._tables.clear()
-            self._tables_by_id.clear()
-            self._last_dedup_report = None
-            self._last_merge_result = None
-            return self.list_tables()
-
-    def run_tables_dedup(self, payload: dict[str, Any]) -> dict[str, Any]:
-        with self._lock:
-            if not self._tables:
-                raise ValueError("请先加载至少一张表格")
-            cfg = TableDedupConfig(
-                mode=str(payload.get("mode", "smart_code")),
-                key_columns=dict(payload.get("key_columns") or {}),
-                ignore_case=bool(payload.get("ignore_case", True)),
-                strip_whitespace=bool(payload.get("strip_whitespace", True)),
-                ignore_punctuation=bool(payload.get("ignore_punctuation", False)),
-                include_intra_table=bool(payload.get("include_intra_table", True)),
-                include_cross_table=bool(payload.get("include_cross_table", True)),
-                scan_all_columns_for_code=bool(payload.get("scan_all_columns_for_code", True)),
-            )
-            report = run_multi_table_dedup(self._tables, config=cfg, parser_engine=self.parser)
-            self._last_dedup_report = report
-
-            def _ser_group(g: Any) -> dict[str, Any]:
-                return {
-                    "key_value": g.key_value,
-                    "is_cross_table": g.is_cross_table,
-                    "table_names": list(g.table_names),
-                    "table_count": g.table_count,
-                    "total_rows": g.total_rows,
-                    "rows": [_serialize_row_ref(r) for r in g.rows[:200]],
-                }
-
-            return {
-                "summary": {
-                    "total_rows": report.total_rows,
-                    "unique_key_count": report.unique_key_count,
-                    "cross_group_count": len(report.cross_table_groups),
-                    "intra_group_count": len(report.intra_table_groups),
-                    "intersection_count": len(report.intersection_keys),
-                    "unrecognized_count": len(report.unrecognized_rows),
-                },
-                "table_stats": report.table_stats,
-                "cross_table_groups": [_ser_group(g) for g in report.cross_table_groups[:500]],
-                "intra_table_groups": [_ser_group(g) for g in report.intra_table_groups[:500]],
-                "intersection_rows": [_serialize_row_ref(r) for r in report.intersection_rows[:500]],
-                "unique_by_table": {
-                    k: [_serialize_row_ref(r) for r in v[:300]]
-                    for k, v in report.unique_by_table.items()
-                },
-                "unrecognized_rows": [_serialize_row_ref(r) for r in report.unrecognized_rows[:500]],
-            }
-
-    def export_tables_dedup(self, fmt: str, dest_path: Path) -> Path:
-        with self._lock:
-            if self._last_dedup_report is None:
-                raise ValueError("尚未运行多表查重")
-            fmt_low = fmt.strip().lower()
-            if fmt_low == "xlsx":
-                merged = self._last_merge_result.merged_table if self._last_merge_result else None
-                return export_dedup_report_excel(self._last_dedup_report, dest_path, merged_table=merged)
-            if fmt_low == "docx":
-                return export_dedup_report_word(self._last_dedup_report, dest_path)
-            raise ValueError(f"不支持的导出格式：{fmt}")
-
-    def run_tables_merge(self, payload: dict[str, Any]) -> dict[str, Any]:
-        with self._lock:
-            if not self._tables:
-                raise ValueError("请先加载至少一张表格")
-            cfg = TableMergeConfig(
-                mode=str(payload.get("mode", MERGE_MODE_UNION_DEDUP)),
-                align_mode=str(payload.get("align_mode", "by_header")),
-                dedup_mode=str(payload.get("dedup_mode", "smart_code")),
-                key_columns=dict(payload.get("key_columns") or {}),
-                keep_strategy=str(payload.get("keep_strategy", KEEP_STRATEGY_FIRST)),
-                join_type=str(payload.get("join_type", "left")),
-                primary_table_id=str(payload.get("primary_table_id", "")),
-                add_source_column=bool(payload.get("add_source_column", True)),
-                add_row_index_column=bool(payload.get("add_row_index_column", False)),
-                add_extracted_code_column=bool(payload.get("add_extracted_code_column", False)),
-                ignore_case=bool(payload.get("ignore_case", True)),
-                strip_whitespace=bool(payload.get("strip_whitespace", True)),
-                ignore_punctuation=bool(payload.get("ignore_punctuation", False)),
-                scan_all_columns_for_code=bool(payload.get("scan_all_columns_for_code", True)),
-                join_match_mode=str(payload.get("join_match_mode", "all")),
-            )
-            result = merge_tables(self._tables, config=cfg, parser_engine=self.parser)
-            self._last_merge_result = result
-            tbl = result.merged_table
-            return {
-                "stats": result.stats,
-                "merged_table": _serialize_table_summary(tbl),
-                "preview_rows": [list(r) for r in tbl.rows[:200]],
-                "dropped_count": len(result.dropped_rows),
-                "dropped_rows": [_serialize_row_ref(r) for r in result.dropped_rows[:200]],
-            }
-
-    def import_merged_table_to_db(
-        self,
-        *,
-        code_column: Optional[str] = None,
-        skip_existing: bool = True,
-    ) -> dict[str, Any]:
-        with self._lock:
-            if self._last_merge_result is None:
-                raise ValueError("尚未生成合并结果")
-            res = import_table_to_database(
-                self._last_merge_result.merged_table,
-                self.db,
-                parser_engine=self.parser,
-                code_column=code_column,
-                skip_existing=skip_existing,
-            )
-            res["stats"] = self.get_bootstrap_state()["stats"]
-            return res
-
-    def export_tables_merge(
-        self,
-        fmt: str,
-        dest_path: Path,
-        *,
-        column_index: int = 0,
-    ) -> Path:
-        with self._lock:
-            if self._last_merge_result is None:
-                raise ValueError("尚未生成合并结果")
-            tbl = self._last_merge_result.merged_table
-            fmt_low = fmt.strip().lower()
-            if fmt_low == "xlsx":
-                return export_table_excel(tbl, dest_path)
-            if fmt_low == "docx":
-                return export_table_word(tbl, dest_path, title=tbl.name)
-            if fmt_low == "csv":
-                return export_table_csv(tbl, dest_path)
-            if fmt_low == "txt":
-                return export_table_txt(tbl, dest_path, column_index=max(0, int(column_index)))
-            raise ValueError(f"不支持的导出格式：{fmt}")
-
-    # ------------------------------------------------------------------
     # Rules & Backups (规则与备份)
     # ------------------------------------------------------------------
 
@@ -2008,15 +1567,6 @@ class WebAppService:
     # CloudDrive2 Staged Intake (网盘入库)
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _mask_token(token: str) -> str:
-        t = str(token or "").strip()
-        if not t:
-            return ""
-        if len(t) <= 8:
-            return "*" * len(t)
-        return f"{t[:4]}...{t[-4:]}"
-
     def _effective_cd2_credentials(
         self,
         url: Optional[str] = None,
@@ -2044,22 +1594,26 @@ class WebAppService:
             eff_token = cfg.cd2_token or env_token
             stats = self.db.get_stats()
             return {
-                "url": eff_url,
+                "has_url": bool(eff_url),
                 "has_token": bool(eff_token),
-                "token_hint": self._mask_token(eff_token),
                 "pending_dir": cfg.cd2_pending_dir,
                 "library_dir": cfg.cd2_library_dir,
                 "library_synced_at": cfg.cd2_library_synced_at,
                 "missing_path_count": self.db.count_missing_paths(),
                 "total_records": stats.total_records,
+                "url_from_env": bool(not cfg.cd2_url and env_url),
                 "token_from_env": bool(not cfg.cd2_token and env_token),
             }
 
     def update_cd2_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             cfg = self.config_manager.config
-            if "url" in payload:
-                cfg.cd2_url = str(payload.get("url") or "").strip()
+            if payload.get("clear_url"):
+                cfg.cd2_url = ""
+            elif "url" in payload:
+                u = str(payload.get("url") or "").strip()
+                if u:
+                    cfg.cd2_url = u
             if payload.get("clear_token"):
                 cfg.cd2_token = ""
             elif "token" in payload:

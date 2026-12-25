@@ -145,9 +145,8 @@
   App.views.cd2 = () => {
     const st = App.state.cd2;
     const cfg = st.config || App.state.bootstrap?.cd2 || {
-      url: "",
+      has_url: false,
       has_token: false,
-      token_hint: "",
       pending_dir: "",
       library_dir: "",
       library_synced_at: "",
@@ -178,17 +177,16 @@
       `<button id="cd2ToggleCfgBtn" class="btn" type="button">${st.configExpanded ? "收起配置" : "连接配置"}</button>`
     );
 
-    const tokenPlaceholder = cfg.has_token
-      ? `已保存 (${cfg.token_hint})，留空保持`
-      : "输入 CD2 API Token";
+    const urlPlaceholder = cfg.has_url ? "已保存" : "输入 CloudDrive2 地址";
+    const tokenPlaceholder = cfg.has_token ? "已保存" : "输入 API Token";
 
     const cfgSectionHtml = st.configExpanded
       ? `
         <div class="card" style="display:flex;flex-direction:column;gap:12px">
           <div class="cd2-config-grid">
             <div class="cd2-field">
-              <label for="cd2Url">CD2 地址</label>
-              <input id="cd2Url" class="input" placeholder="http://192.168.1.10:19798" value="${esc(cfg.url)}" />
+              <label for="cd2Url">CloudDrive2 地址</label>
+              <input id="cd2Url" type="password" class="input" placeholder="${esc(urlPlaceholder)}" value="" autocomplete="off" />
             </div>
             <div class="cd2-field">
               <label for="cd2Token">API Token</label>
@@ -496,10 +494,11 @@
     const readFormPayload = () => {
       if (!st.configExpanded) return {};
       const payload = {
-        url: ($("#cd2Url")?.value || "").trim(),
         pending_dir: ($("#cd2PendingDir")?.value || "").trim(),
         library_dir: ($("#cd2LibraryDir")?.value || "").trim(),
       };
+      const urlVal = ($("#cd2Url")?.value || "").trim();
+      if (urlVal) payload.url = urlVal;
       const tok = ($("#cd2Token")?.value || "").trim();
       if (tok) payload.token = tok;
       return payload;
